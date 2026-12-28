@@ -1,0 +1,20 @@
+namespace blink
+
+test "table rows follow sections, rank columns and clip zero spans" {
+    let doc = parse("<table><caption> Walk &amp; Talk </caption><tfoot><tr><td colspan=3>End</tfoot><tbody><tr><th rowspan=0>Park<td>A<td>B<tr><td colspan=2>C<tr><td>D</tbody><thead><tr><th>Place<th colspan=2>Time</table>")?
+    let data = tables(doc)?
+    assert data.len() == 1 && data[0].caption == "Walk & Talk"
+    let table = data[0]
+    assert table.columns == 3 && table.rows.len() == 5
+    assert table.rows[0].cells[0].text == "Place"
+    assert table.rows[1].cells[0].row_span == 3
+    assert table.rows[2].cells[0].column == 1 && table.rows[2].cells[0].col_span == 2
+    assert table.rows[4].cells[0].text == "End" && table.rows[4].cells[0].column == 0
+}
+
+test "cell span parsing accepts HTML integers and enforces limits" {
+    assert html_integer(" -00.5", 0, 1000, 1) == 0
+    assert html_integer("  +99px", 1, 1000, 1) == 99
+    assert html_integer("-80", 1, 1000, 1) == 1
+    assert html_integer("1234567890123456789012345", 1, 1000, 1) == 1000
+}

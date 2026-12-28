@@ -190,3 +190,13 @@ a rule and the strongest possible branch of a functional pseudo-class.
 The visibility projection, block separators and static treatment of closed
 details are original reader policies. It does not import a browser's default
 style sheet. See [API.md](API.md) for what it can resolve.
+
+## Table rows and cell placement
+
+The row order follows `html/html_table_rows_collection.cc`. Span parsing
+uses `html/parser/html_parser_idioms.cc` and `html/table_constants.h`.
+The row-group clipping and next available column rules follow
+`layout/table/table_layout_utils.cc/h`, in particular ColspanCellTabulator.
+The port stores an expiration row per occupied column, preserving spans
+without expanding cells into a rectangular array. It handles HTML table
+structure only. It does not infer a table from CSS or compute pixel sizes.

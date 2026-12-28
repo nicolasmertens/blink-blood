@@ -45,6 +45,7 @@ priv fn document(req: Request) -> str {
 priv fn project(req: Request) -> str fails { blink.Limit } {
     let doc = if req.context.is_empty() { blink.parse(req.input)? }
               else { blink.parse_fragment(req.input, req.context)? }
+    if req.op == "tables" { return std.json.encode(blink.tables(doc)?) }
     if req.op == "dom" { return mixed(doc) }
     if req.op == "images" { return std.json.encode(blink.images(doc, viewport(req))?) }
     if req.op == "styles" { return std.json.encode(blink.read_styles(doc, viewport(req))?) }

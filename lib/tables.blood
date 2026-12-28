@@ -1,0 +1,160 @@
+// Port of HTMLTableRowsCollection::RowAfter and HTML integer parsing.
+// Copyright (C) 2008, 2010, 2011, 2012, 2014 Apple Inc. All rights reserved.
+// Port of ColspanCellTabulator and the section-bounded row span rules.
+// Copyright 2017, 2020 The Chromium Authors. See licenses/Blink.txt and
+// licenses/Chromium.txt.
+namespace blink
+
+@derive(std.Json)
+pub struct TableCell {
+    pub id: u64
+    pub column: u64
+    pub col_span: u64
+    pub row_span: u64
+    pub header: bool
+    pub scope: str
+    pub headers: str
+    pub text: str
+}
+
+@derive(std.Json)
+pub struct TableRow {
+    pub id: u64
+    pub section: u64
+    pub cells: Vec<TableCell> = []
+}
+
+@derive(std.Json)
+pub struct Table {
+    pub id: u64
+    pub caption: str = ""
+    pub columns: u64 = 0
+    pub rows: Vec<TableRow> = []
+}
+
+// ParseHTMLClampedNonNegativeInteger accepts a leading +, trailing
+// non-digits and negative zero. Clamp before the accumulator can overflow.
+priv fn html_integer(s: str, min: u64, max: u64, fallback: u64) -> u64 {
+    let i = skip_space(s, 0)
+    let negative = peek(s, i) == '-'
+    if negative || peek(s, i) == '+' { i += 1 }
+    if !digit(peek(s, i)) { return fallback }
+    let n: u64 = 0
+    while i < s.len() && digit(s.byte(i)) {
+        n = n * 10 + (s.byte(i) - '0').to_u64()
+        if negative && n != 0 { return fallback }
+        if n >= max { return max }
+        i += 1
+    }
+    if n < min { return min }
+    n
+}
+
+@derive(Copy)
+priv struct TableBudget {
+    bytes: u64 = 0
+    work: u64 = 0
+    records: u64 = 0
+}
+
+priv fn table_label(doc: Document, id: u64, mut budget: TableBudget) -> str fails { Limit } {
+    let label = text_content(doc, id)
+    budget.bytes += label.len()
+    if budget.bytes > 16777216 { fail Limit { kind: "table text" } }
+    normalize_space(label)
+}
+
+// Track the first unoccupied row of each column instead of expanding
+// spans into a dense grid. All operations stay local to one row group.
+priv fn tabulate(doc: Document, mut table: Table, section: u64, ids: Vec<u64>, mut budget: TableBudget) fails { Limit } {
+    let free_at: Vec<u32> = []
+    for index in 0..ids.len() {
+        let row = TableRow { id: ids[index], section }
+        let column: u64 = 0
+        let child = first_child(doc, row.id)
+        budget.records += 1
+        while child != 0 {
+            let id = child
+            child = next_sibling(doc, child)
+            let header = html_element(doc, id, "th")
+            if !header && !html_element(doc, id, "td") { continue }
+            while column < free_at.len() && free_at[column].to_u64() > index {
+                column += 1
+                budget.work += 1
+            }
+            let width = html_integer(field(doc, id, "colspan"), 1, 1000, 1)
+            let height = html_integer(field(doc, id, "rowspan"), 0, 65534, 1)
+            let remaining = ids.len() - index
+            if height == 0 || height > remaining { height = remaining }
+            let stop = column + width
+            budget.work += width
+            budget.records += 1
+            if stop > 65536 || budget.work > 16777216 { fail Limit { kind: "table spans" } }
+            if budget.records > 65536 { fail Limit { kind: "table cells" } }
+            if height > 1 {
+                if free_at.len() < stop {
+                    free_at.reserve(stop - free_at.len())
+                    while free_at.len() < stop { free_at.push(0) }
+                }
+                let until = (index + height).to_u32()
+                for x in column..stop {
+                    if free_at[x] < until { free_at[x] = until }
+                }
+            }
+            let scope = field(doc, id, "scope")
+            let headers = field(doc, id, "headers")
+            budget.bytes += scope.len() + headers.len()
+            let text = table_label(doc, id, mut budget)?
+            row.cells.push(TableCell {
+                id, column, col_span: width, row_span: height, header
+                scope: move scope, headers: move headers, text: move text
+            })
+            column = stop
+        }
+        if budget.records > 65536 { fail Limit { kind: "table rows" } }
+        if column > table.columns { table.columns = column }
+        table.rows.push(move row)
+    }
+}
+
+priv fn read_table(doc: Document, id: u64, mut budget: TableBudget) -> Table fails { Limit } {
+    let result = Table { id }
+    let captioned = false
+    for name in ["thead", "tbody", "tfoot"] {
+        let child = first_child(doc, id)
+        while child != 0 {
+            let section = child
+            child = next_sibling(doc, child)
+            if !captioned && html_element(doc, section, "caption") {
+                result.caption = table_label(doc, section, mut budget)?
+                captioned = true
+            } else if html_element(doc, section, name) {
+                let rows: Vec<u64> = []
+                let row = first_child(doc, section)
+                while row != 0 {
+                    if html_element(doc, row, "tr") { rows.push(row) }
+                    row = next_sibling(doc, row)
+                }
+                tabulate(doc, mut result, section, rows, mut budget)?
+            } else if name == "tbody" && html_element(doc, section, "tr") {
+                tabulate(doc, mut result, id, [section], mut budget)?
+            }
+        }
+    }
+    result
+}
+
+/// Table rows in HTMLTableElement.rows order. Column numbers are zero-based.
+/// Spans are effective spans within the section. Nested tables each have
+/// their own entry. Cell text is normalized textContent, including children.
+pub fn tables(doc: Document) -> Vec<Table> fails { Limit } {
+    let out: Vec<Table> = []
+    let budget = TableBudget {}
+    for id in 1..doc.nodes.len() {
+        if html_element(doc, id, "table") {
+            if out.len() >= 8192 { fail Limit { kind: "tables" } }
+            out.push(read_table(doc, id, mut budget)?)
+        }
+    }
+    out
+}

@@ -32,6 +32,7 @@ priv fn run(req: Request) -> str {
         "styles" => document(req)
         "text" => document(req)
         "links" => document(req)
+        "tables" => document(req)
         "tree" => document(req)
         "dom" => document(req)
         "query" => document(req)
@@ -93,7 +94,7 @@ priv fn batch() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malfo
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        std.sys.Stdio.write_out("reader [snapshot|styled|styles|text|links|tree|dom|tokens|decode|attribute|css|length|media|sizes|srcset|images] < input\nreader query|ids SELECTOR < page.html\nreader batch < requests.jsonl\n")?
+        std.sys.Stdio.write_out("reader [snapshot|styled|styles|text|links|tables|tree|dom|tokens|decode|attribute|css|length|media|sizes|srcset|images] < input\nreader query|ids SELECTOR < page.html\nreader batch < requests.jsonl\n")?
         return 0
     }
     if args.len() == 1 && args[0] == "--version" {
