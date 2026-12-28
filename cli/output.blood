@@ -46,6 +46,7 @@ priv fn project(req: Request) -> str fails { blink.Limit } {
     let doc = if req.context.is_empty() { blink.parse(req.input)? }
               else { blink.parse_fragment(req.input, req.context)? }
     if req.op == "controls" { return std.json.encode(blink.controls(doc)?) }
+    if req.op == "innertext" { return std.json.encode(blink.inner_text(doc, req.id, viewport(req))?) }
     if req.op == "inner" { return std.json.encode(blink.inner_html(doc, req.id)?) }
     if req.op == "outer" { return std.json.encode(blink.outer_html(doc, req.id)?) }
     if req.op == "tables" { return std.json.encode(blink.tables(doc)?) }

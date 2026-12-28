@@ -77,6 +77,7 @@ if __name__ == '__main__':
         print('Verified the html5lib-tests archive')
 
     if args.wpt:
-        for name, sha in inputs('docs/wpt.sha256'):
-            verify_file(args.sources / name, sha, BASE + name, args.fetch)
+        for manifest in ['docs/wpt.sha256', 'docs/text.sha256']:
+            for name, sha in inputs(manifest):
+                verify_file(args.sources / name, sha, BASE + name, args.fetch)
         print('Verified the WPT inputs')

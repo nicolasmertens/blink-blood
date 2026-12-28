@@ -23,7 +23,7 @@ priv fn usually_hidden(doc: Document, id: u64) -> bool {
     if attr(doc, id, "hidden").is_some() { return true }
     let n = tag_name(doc, id)
     n == "head" || n == "style" || n == "script" || n == "template" || n == "link"
-        || n == "meta" || n == "title" || n == "base" || n == "datalist" || n == "source"
+        || n == "meta" || n == "rp" || n == "title" || n == "base" || n == "datalist" || n == "source"
         || (n == "input" && attr_is(doc, id, "type", "hidden"))
         || (n == "dialog" && attr(doc, id, "open").is_none())
 }
@@ -34,9 +34,9 @@ priv fn closed_details(doc: Document, id: u64) -> bool {
 
 priv fn resolved_style(doc: Document, id: u64, d: Declarations, up: ReadStyle) -> ReadStyle {
     let n = tag_name(doc, id)
-    let display = d.display.value
-    let visible = d.visibility.value
-    let content = d.content.value
+    let display = winner(d.display)
+    let visible = winner(d.visibility)
+    let content = winner(d.content)
     let result = ReadStyle { id }
     if display == AUTOMATIC {
         result.display_none = usually_hidden(doc, id)
@@ -46,8 +46,9 @@ priv fn resolved_style(doc: Document, id: u64, d: Declarations, up: ReadStyle) -
         result.block = up.block
     } else {
         result.display_none = display == OFF
-        result.block = display == BLOCK
+        result.block = display == BLOCK || display == CELL_BOX || display == ROW_BOX || display == FLEX_GRID
     }
+    if n == "audio" && attr(doc, id, "controls").is_none() { result.display_none = true }
     result.visibility_hidden = visible == OFF || ((visible == AUTOMATIC || visible == INHERIT) && up.visibility_hidden)
     result.content_hidden = content == OFF || (content == INHERIT && up.content_hidden)
     result.suppressed = result.display_none || up.suppressed || up.content_hidden
@@ -59,6 +60,11 @@ priv fn resolved_style(doc: Document, id: u64, d: Declarations, up: ReadStyle) -
 /// starting at index zero for ID 1. See docs/API.md for unsupported rules
 /// and the difference between inherited visibility and subtree suppression.
 pub fn read_styles(doc: Document, v: Viewport) -> StyleReport fails { Limit } {
+    let pass = style_pass(doc, v)?
+    pass.report
+}
+
+priv fn style_pass(doc: Document, v: Viewport) -> Author fails { Limit } {
     check_view(v)?
     let c = Author {
         table: std.Vec.filled<Declarations>(doc.nodes.len(), Declarations {})
@@ -82,17 +88,33 @@ pub fn read_styles(doc: Document, v: Viewport) -> StyleReport fails { Limit } {
         }
     }
     let seen = std.Vec.filled<u8>(doc.nodes.len(), 0)
+    let flex_grid = std.Vec.filled<u8>(doc.nodes.len(), 0)
     for id in 1..doc.nodes.len() {
         let p = parent(doc, id)
         let up = if p == 0 { ReadStyle {} } else { c.report.elements[p - 1] }
+        // CSS Display 3 section 2.7. A flex or grid item, float or
+        // absolutely positioned box acquires a block outer display.
+        let display = winner(c.table[id].display)
+        let floating = winner(c.table[id].floating)
+        let position = winner(c.table[id].position)
+        if floating == INHERIT { c.table[id].floating = c.table[p].floating }
+        if position == INHERIT { c.table[id].position = c.table[p].position }
         let style = resolved_style(doc, id, c.table[id], up)
+        if display == CONTENTS_BOX { flex_grid[id] = flex_grid[p] }
+        else if !style.display_none {
+            if display == FLEX_GRID || display == INLINE_FLEX_GRID { flex_grid[id] = 1 }
+            if flex_grid[p] != 0 || winner(c.table[id].floating) == BLOCK || winner(c.table[id].position) == BLOCK {
+                style.block = true
+                c.table[id].display = BLOCK.to_u64()
+            }
+        }
         if p > 0 && closed_details(doc, p) {
             if seen[p] == 0 && html_element(doc, id, "summary") { seen[p] = 1 }
             else { style.suppressed = true }
         }
         c.report.elements.push(style)
     }
-    c.report
+    c
 }
 
 priv fn style_of(styles: Vec<ReadStyle>, id: u64) -> ReadStyle {

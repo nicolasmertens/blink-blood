@@ -31,6 +31,7 @@ accept a numeric `id`. The default is zero.
 | `styled` | HTML, viewport | Same shape after static style filtering |
 | `styles` | HTML, viewport | Rule diagnostics and per-element flags |
 | `text` | HTML | Basic snapshot's text string |
+| `innertext` | HTML, viewport, optional `id` | Text with line and cell separators |
 | `links` | HTML | Array of raw `href` and `text` for `a[href]` |
 | `controls` | HTML | Initial input, button, select and textarea descriptions |
 | `tables` | HTML | Captions, rows and positioned cells |
@@ -51,7 +52,7 @@ accept a numeric `id`. The default is zero.
 
 In single-request mode use `reader query [ID] SELECTOR`, `reader ids [ID]
 SELECTOR`, `reader first [ID] SELECTOR`, `reader matches ID SELECTOR`,
-`reader closest ID SELECTOR` or `reader inner|outer [ID]`. Quote the
+`reader closest ID SELECTOR` or `reader inner|outer|innertext [ID]`. Quote the
 selector in a shell. Use batch mode to specify other optional fields.
 
 ## Document model
@@ -155,6 +156,28 @@ raw `scope` and `headers`, and normalized `text`. A zero row span reaches
 the end of its section. Nested tables get their own entries. Parent cells
 include descendant text. Coordinates are logical columns, without CSS layout.
 
+## Reading with line and cell separators
+
+`inner_text(doc, id, viewport)?` approximates `HTMLElement.innerText` for
+the supplied element. ID zero picks the body. The command-line equivalent
+is `reader innertext [ID]`. It keeps explicit line breaks, joins adjacent
+paragraph breaks, separates table cells with tabs and rows with newlines,
+and renders select options as separate lines. For example, two rows
+containing a bay name and count produce `"Bay\tCount\nNorth\t4"`. It uses CSS
+visibility and whitespace. Unlike the basic snapshot, it can include
+`aria-hidden` text, omits image alt text and does not compute labels.
+
+For detached fragments and targets suppressed by `display:none`, the result
+is raw text content. A target locked by `content-visibility:hidden` returns
+an empty string. Inline text can inherit whitespace effects from neighboring
+nodes. The pass reads the whole document for context on each call.
+Preformatted text, pre-line and common uppercase and lowercase conversions
+are supported. The library uses simple Unicode case conversion with explicit
+handling for sharp s and Turkish or Azerbaijani i. It cannot represent every
+contextual mapping, language rule, anonymous table box, replaced element,
+SVG text layout or descendant of a closed details element. There is no font
+shaping, line fitting, first-line or first-letter pseudo-element support.
+
 ## Static author styles
 
 `styled_snapshot(doc, viewport)?` calculates a limited author cascade.
@@ -168,8 +191,10 @@ reading separator heuristic. The first summary of a closed details remains.
 The supported inputs are inline declarations, embedded CSS, `style[media]`,
 `@media`, one level of anonymous or named `@layer`, layer order statements,
 selector specificity, source order and `!important`. Recognized properties
-are `display`, `visibility`, `content-visibility`, and the CSS-wide forms of
-`all`. Important declarations reverse layer ordering. Basic values include
+include `display`, `visibility`, `content-visibility`, `float`,
+`position`, `white-space`, `text-transform` and the CSS-wide forms of `all`.
+Float and position only affect the outer display used for text. The last two
+text properties apply to `innertext`. Important declarations reverse layer ordering. Basic values include
 `none`, `contents`, common inline, block, table, flex and grid displays,
 `hidden`, `visible`, `collapse` and `auto` where applicable. `initial`,
 `inherit`, `unset` and `revert` are supported for these properties.

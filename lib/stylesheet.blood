@@ -38,6 +38,10 @@ priv fn style_property(name: str) -> u8 {
     if std.text.eq_ignore_ascii_case(name, "display") { return DISPLAY }
     if std.text.eq_ignore_ascii_case(name, "visibility") { return VISIBILITY }
     if std.text.eq_ignore_ascii_case(name, "content-visibility") { return CONTENT }
+    if std.text.eq_ignore_ascii_case(name, "white-space") { return WHITE_SPACE }
+    if std.text.eq_ignore_ascii_case(name, "text-transform") { return TRANSFORM }
+    if std.text.eq_ignore_ascii_case(name, "float") { return FLOAT_PROP }
+    if std.text.eq_ignore_ascii_case(name, "position") { return POSITION }
     if std.text.eq_ignore_ascii_case(name, "all") { return 4 }
     0
 }
@@ -46,36 +50,58 @@ priv fn display_class(name: str) -> Option<u8> {
     match name {
         "none" => .Some(OFF)
         "inline" => .Some(ON)
-        "contents" => .Some(ON)
-        "inline-block" => .Some(ON)
-        "inline-flex" => .Some(ON)
-        "inline-grid" => .Some(ON)
-        "inline-table" => .Some(ON)
+        "contents" => .Some(CONTENTS_BOX)
+        "inline-block" => .Some(INLINE_BOX)
+        "inline-flex" => .Some(INLINE_FLEX_GRID)
+        "inline-grid" => .Some(INLINE_FLEX_GRID)
+        "inline-table" => .Some(INLINE_BOX)
         "ruby" => .Some(ON)
-        "flex" => .Some(BLOCK)
-        "grid" => .Some(BLOCK)
+        "flex" => .Some(FLEX_GRID)
+        "grid" => .Some(FLEX_GRID)
         "block" => .Some(BLOCK)
         "list-item" => .Some(BLOCK)
         "flow" => .Some(BLOCK)
         "flow-root" => .Some(BLOCK)
         "table" => .Some(BLOCK)
-        "table-row" => .Some(BLOCK)
-        "table-cell" => .Some(BLOCK)
+        "table-row" => .Some(ROW_BOX)
+        "table-cell" => .Some(CELL_BOX)
         "table-caption" => .Some(BLOCK)
-        "table-header-group" => .Some(BLOCK)
-        "table-footer-group" => .Some(BLOCK)
-        "table-row-group" => .Some(BLOCK)
+        "table-header-group" => .Some(SECTION_BOX)
+        "table-footer-group" => .Some(SECTION_BOX)
+        "table-row-group" => .Some(SECTION_BOX)
         "-webkit-box" => .Some(BLOCK)
-        "-webkit-inline-box" => .Some(ON)
+        "-webkit-inline-box" => .Some(INLINE_BOX)
         _ => .None
     }
 }
 
 priv fn property_value(property: u8, value: str) -> Option<u8> {
     if value == "revert" { return .Some(AUTOMATIC) }
-    if value == "inherit" || (value == "unset" && property == VISIBILITY) { return .Some(INHERIT) }
+    if value == "inherit" || (value == "unset" && (property == VISIBILITY || property == WHITE_SPACE || property == TRANSFORM)) { return .Some(INHERIT) }
     if value == "initial" || value == "unset" { return .Some(ON) }
     if property == DISPLAY { return display_class(value) }
+    if property == WHITE_SPACE {
+        if value == "pre" || value == "pre-wrap" || value == "break-spaces" { return .Some(PRESERVE) }
+        if value == "pre-line" { return .Some(LINES) }
+        if value == "normal" || value == "nowrap" { return .Some(ON) }
+        return .None
+    }
+    if property == TRANSFORM {
+        if value == "none" { return .Some(ON) }
+        if value == "uppercase" { return .Some(UPPER) }
+        if value == "lowercase" { return .Some(LOWER) }
+        return .None
+    }
+    if property == FLOAT_PROP {
+        if value == "none" { return .Some(ON) }
+        if value == "left" || value == "right" || value == "inline-start" || value == "inline-end" { return .Some(BLOCK) }
+        return .None
+    }
+    if property == POSITION {
+        if value == "static" || value == "relative" || value == "sticky" { return .Some(ON) }
+        if value == "absolute" || value == "fixed" { return .Some(BLOCK) }
+        return .None
+    }
     if value == "visible" || (value == "auto" && property == CONTENT) { return .Some(ON) }
     if value == "hidden" || (value == "collapse" && property == VISIBILITY) { return .Some(OFF) }
     .None
@@ -97,6 +123,9 @@ priv fn declaration(ts: Vec<CssToken>, from: u64, end: u64, mut d: Declarations)
     if property == DISPLAY && (name == "inline" || name == "block") && token_at(ts, i, "ident") {
         if !ident_at(ts, i, "flow") && !ident_at(ts, i, "flow-root") && !ident_at(ts, i, "flex")
                 && !ident_at(ts, i, "grid") && !ident_at(ts, i, "table") { return false }
+        if ident_at(ts, i, "flex") || ident_at(ts, i, "grid") {
+            name = if name == "inline" { "inline-flex" } else { "flex" }
+        } else if name == "inline" && !ident_at(ts, i, "flow") { name = "inline-block" }
         i += 1
         spaces(ts, mut i)
     }
@@ -123,6 +152,22 @@ priv fn declaration(ts: Vec<CssToken>, from: u64, end: u64, mut d: Declarations)
     if all || property == CONTENT {
         let .Some(value) = property_value(CONTENT, name) else { return false }
         add_property(mut d.content, value, key)
+    }
+    if all || property == WHITE_SPACE {
+        let .Some(value) = property_value(WHITE_SPACE, name) else { return false }
+        add_property(mut d.whitespace, value, key)
+    }
+    if all || property == TRANSFORM {
+        let .Some(value) = property_value(TRANSFORM, name) else { return false }
+        add_property(mut d.transform, value, key)
+    }
+    if all || property == FLOAT_PROP {
+        let .Some(value) = property_value(FLOAT_PROP, name) else { return false }
+        add_property(mut d.floating, value, key)
+    }
+    if all || property == POSITION {
+        let .Some(value) = property_value(POSITION, name) else { return false }
+        add_property(mut d.position, value, key)
     }
     true
 }

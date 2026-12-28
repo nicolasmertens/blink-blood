@@ -24,6 +24,7 @@ blood --version
 make test
 make
 build/reader snapshot < example/page.html
+build/reader innertext < example/page.html
 build/reader query 'main a[href]' < example/page.html
 make demo
 ```
@@ -78,6 +79,7 @@ lists and flatten the corrected tree at the end.
 | Task | Use |
 | --- | --- |
 | Read an article or list links from saved markup | `snapshot`, `text`, `links` |
+| Keep paragraph breaks and separate table cells with tabs | `innertext` |
 | Find headings, links or controls by CSS | `query`, `ids` |
 | Remove content hidden by supported embedded or inline CSS | `styled` and `styles` |
 | Inspect forms, table spans and image choices | `controls`, `tables`, `images` |

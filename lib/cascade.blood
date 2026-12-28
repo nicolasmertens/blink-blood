@@ -38,38 +38,59 @@ priv fn cascade_priority(important: bool, inline_style: bool, layer: u64, weight
 priv const DISPLAY: u8 = 1
 priv const VISIBILITY: u8 = 2
 priv const CONTENT: u8 = 3
+priv const WHITE_SPACE: u8 = 5
+priv const TRANSFORM: u8 = 6
+priv const FLOAT_PROP: u8 = 7
+priv const POSITION: u8 = 8
 priv const AUTOMATIC: u8 = 0
 priv const OFF: u8 = 1
 priv const ON: u8 = 2
 priv const BLOCK: u8 = 3
 priv const INHERIT: u8 = 4
+priv const CELL_BOX: u8 = 5
+priv const ROW_BOX: u8 = 6
+priv const SECTION_BOX: u8 = 7
+priv const INLINE_BOX: u8 = 8
+priv const CONTENTS_BOX: u8 = 9
+priv const PRESERVE: u8 = 10
+priv const LINES: u8 = 11
+priv const UPPER: u8 = 12
+priv const LOWER: u8 = 13
+priv const FLEX_GRID: u8 = 14
+priv const INLINE_FLEX_GRID: u8 = 15
 
-@derive(Copy)
-priv struct Winning {
-    key: u64 = 0
-    value: u8 = AUTOMATIC
-}
-
+// A priority needs at most 48 bits. Store the property code in the low
+// byte of the same word. Compare only priorities so the last equal rule wins.
 @derive(Copy)
 priv struct Declarations {
-    display: Winning = Winning {}
-    visibility: Winning = Winning {}
-    content: Winning = Winning {}
+    display: u64 = 0
+    visibility: u64 = 0
+    content: u64 = 0
+    whitespace: u64 = 0
+    transform: u64 = 0
+    floating: u64 = 0
+    position: u64 = 0
 }
 
-priv fn add_property(mut current: Winning, value: u8, key: u64) {
-    if key >= current.key { current = Winning { key, value } }
+priv fn winner(word: u64) -> u8 { (word & 255).to_u8() }
+
+priv fn add_property(mut current: u64, value: u8, key: u64) {
+    if key >= (current >> 8) { current = (key << 8) | value.to_u64() }
 }
 
-priv fn merge_property(mut current: Winning, decl: Winning, inline_style: bool, layer: u64, weight: u64) {
-    if decl.key == 0 { return }
-    add_property(mut current, decl.value, cascade_priority(decl.key == 2, inline_style, layer, weight))
+priv fn merge_property(mut current: u64, decl: u64, inline_style: bool, layer: u64, weight: u64) {
+    if decl == 0 { return }
+    add_property(mut current, winner(decl), cascade_priority((decl >> 8) == 2, inline_style, layer, weight))
 }
 
 priv fn apply_rule(mut current: Declarations, decl: Declarations, inline_style: bool, layer: u64, weight: u64) {
     merge_property(mut current.display, decl.display, inline_style, layer, weight)
     merge_property(mut current.visibility, decl.visibility, inline_style, layer, weight)
     merge_property(mut current.content, decl.content, inline_style, layer, weight)
+    merge_property(mut current.whitespace, decl.whitespace, inline_style, layer, weight)
+    merge_property(mut current.transform, decl.transform, inline_style, layer, weight)
+    merge_property(mut current.floating, decl.floating, inline_style, layer, weight)
+    merge_property(mut current.position, decl.position, inline_style, layer, weight)
 }
 
 priv struct Author {
@@ -81,7 +102,8 @@ priv struct Author {
 }
 
 priv fn cascade_rule(doc: Document, mut c: Author, head: Vec<CssToken>, decl: Declarations, layer: u64) fails { Limit } {
-    if decl.display.key == 0 && decl.visibility.key == 0 && decl.content.key == 0 { return }
+    if decl.display == 0 && decl.visibility == 0 && decl.content == 0
+            && decl.whitespace == 0 && decl.transform == 0 && decl.floating == 0 && decl.position == 0 { return }
     let plan = compile_tokens(head) catch {
         SelectorError { .. } => {
             c.report.skipped += 1

@@ -25,6 +25,10 @@ priv fn option_label(doc: Document, id: u64) -> str {
     if attr(doc, id, "label") is .Some(label) {
         if !label.is_empty() { return label.to_owned() }
     }
+    option_text(doc, id)
+}
+
+priv fn option_text(doc: Document, id: u64) -> str {
     let out = ""
     let start = doc.nodes[id].first_byte.to_u64()
     let i = id + 1

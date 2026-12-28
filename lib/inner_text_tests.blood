@@ -1,0 +1,30 @@
+namespace blink
+
+test "required lines combine by maximum and br always emits" {
+    let doc = parse("<h2>Area</h2><p>North <b>lake</b></p><div><br><br>x</div>")?
+    assert inner_text(doc, 0, Viewport {})? == "Area\n\nNorth lake\n\n\n\nx"
+    assert inner_text(doc, 4, Viewport {})? == "Area"
+}
+
+test "rows cross section boundaries and hidden cells do not add fields" {
+    let doc = parse("<table><thead><tr><th>Bay<th>Count<tbody><tr><td>Hawk<td hidden>X<td>8<tr><td>Wren<td>3")?
+    assert inner_text(doc, 0, Viewport {})? == "Bay\tCount\nHawk\t8\nWren\t3"
+}
+
+test "whitespace, case and static display combine across nested rules" {
+    let doc = parse("<style>p{white-space:pre-line; text-transform:uppercase} main {display:grid}</style><main><span>one</span><span>two</span></main><p lang=tr>i   ı\n  Straße</p>")?
+    assert inner_text(doc, 0, Viewport {})? == "one\ntwo\n\nİ I\nSTRASSE"
+}
+
+test "visibility and display differ for the queried target" {
+    let doc = parse("<div hidden> A  <br>B </div><div style='visibility:hidden'>a<b style='visibility:visible'>b</b></div>")?
+    assert inner_text(doc, 0, Viewport {})? == "b"
+    assert inner_text(doc, 4, Viewport {})? == " A  B "
+    assert inner_text(doc, 100, Viewport {})? == ""
+}
+
+test "inline scope keeps only spaces contributed by the queried span" {
+    let doc = parse("<div>a <span> b  c </span>d</div>")?
+    assert inner_text(doc, 5, Viewport {})? == "b c "
+    assert inner_text(doc, 0, Viewport {})? == "a b c d"
+}

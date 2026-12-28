@@ -119,13 +119,14 @@ The query compiler and matcher are original Blood code based on
 They use the ported tokenizer. Groups run in dependency order.
 Each combinator propagates a set of element IDs in one traversal.
 Relative selectors in :has() propagate backwards. The parser rejects
-unsupported alternatives even in forgiving selector lists. It implements
-no style engine, dynamic element state or pseudo-elements.
+unsupported alternatives even in forgiving selector lists. The matching
+stage excludes dynamic element state and pseudo-elements. The optional
+style pass uses the same queries.
 
 ## Reproducing the source inputs
 
 [chromium.sha256](chromium.sha256) lists the exact paths and byte digests of
-the source, data and tests consulted or used by the port. Run
+the source, data and tests used by the port. Run
 `python3 tools/upstream.py --fetch --corpus build/tree.tar.gz` from the
 repository root to populate the ignored build directory. Remove `--fetch`
 to recheck offline. The verifier checks the Chromium license, the original
@@ -242,3 +243,19 @@ The static scanner keeps one ASCII placeholder per high byte. BOM handling,
 the small label list and decoders are independent code following the
 [Encoding Standard](https://encoding.spec.whatwg.org/). There is no heuristic
 encoding detector. Unsupported declared encodings fail explicitly.
+
+## Text with line and cell separators
+
+The port of [ElementInnerTextCollector](https://chromium.googlesource.com/chromium/src/+/0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e/third_party/blink/renderer/core/editing/element_inner_text.cc)
+covers the collapsed maximum of pending line breaks, explicit breaks,
+paragraphs, cells, rows across sections, options, option groups and
+non-rendered targets. The original implementation consults layout objects
+and font-dependent text offsets. The Blood implementation walks text spans
+in document order and carries a possible space across inline siblings.
+The display rules for floats, positioned boxes and flex or grid children
+follow [CSS Display 3 section 2.7](https://www.w3.org/TR/css-display-3/#transformations).
+Whitespace and case handling use a subset of
+[CSS Text 3](https://www.w3.org/TR/css-text-3/).
+The two [pinned WPT resources](text.sha256) supply the getter examples and
+style rules. Tests read string literals as data and do not execute external
+test scripts. The WPT resources are fetched locally and excluded from Git.

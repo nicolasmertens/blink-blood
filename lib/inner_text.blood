@@ -1,0 +1,304 @@
+// Static port of ElementInnerTextCollector and its deferred line breaks.
+// Copyright 2018 The Chromium Authors. See licenses/Chromium.txt.
+// A limited author cascade and an inline whitespace pass stand in for
+// LayoutObject and OffsetMapping. No font or geometric layout is performed.
+namespace blink
+
+@derive(Copy)
+priv struct TextBox {
+    display: u8 = ON
+    whitespace: u8 = ON
+    transform: u8 = ON
+    turkic: bool = false
+    svg_text: bool = false
+}
+
+priv fn turkic_lang(s: str) -> bool {
+    if s.len() < 2 || (s.len() > 2 && s.byte(2) != '-') { return false }
+    let a = std.text.ascii_lower(s.byte(0))
+    let b = std.text.ascii_lower(s.byte(1))
+    (a == 't' && b == 'r') || (a == 'a' && b == 'z')
+}
+
+priv fn text_boxes(doc: Document, pass: Author) -> Vec<TextBox> {
+    let boxes: Vec<TextBox> = [TextBox {}]
+    for id in 1..doc.nodes.len() {
+        let n = tag_name(doc, id)
+        let up = boxes[parent(doc, id)]
+        let d = pass.table[id]
+        let box = TextBox { display: winner(d.display), whitespace: winner(d.whitespace), transform: winner(d.transform) }
+        if box.display == INHERIT { box.display = up.display }
+        if box.display == AUTOMATIC {
+            if n == "td" || n == "th" { box.display = CELL_BOX }
+            else if n == "tr" { box.display = ROW_BOX }
+            else if n == "thead" || n == "tbody" || n == "tfoot" { box.display = SECTION_BOX }
+            else if n == "optgroup" { box.display = BLOCK }
+            else if n == "button" || n == "select" || n == "textarea" || n == "img" || n == "input"
+                    || n == "meter" || n == "progress" || n == "canvas" || n == "audio" || n == "video" || n == "iframe" || n == "svg" { box.display = INLINE_BOX }
+            else if pass.report.elements[id - 1].block || n == "center" || n == "xmp" || n == "listing"
+                    || n == "plaintext" || n == "search" || n == "text" { box.display = BLOCK }
+            else { box.display = ON }
+        }
+        if box.display == FLEX_GRID { box.display = BLOCK }
+        if box.display == INLINE_FLEX_GRID { box.display = INLINE_BOX }
+        box.turkic = up.turkic
+        if attr(doc, id, "lang") is .Some(lang) { box.turkic = turkic_lang(lang) }
+        box.svg_text = doc.nodes[id].ns == SVG && (n == "text" || up.svg_text)
+        if box.whitespace == INHERIT { box.whitespace = up.whitespace }
+        if box.whitespace == AUTOMATIC {
+            if n == "pre" || n == "listing" || n == "xmp" || n == "plaintext" { box.whitespace = PRESERVE }
+            else { box.whitespace = up.whitespace }
+        }
+        if box.transform == AUTOMATIC || box.transform == INHERIT { box.transform = up.transform }
+        boxes.push(box)
+    }
+    boxes
+}
+
+priv struct InnerText {
+    text: str = ""
+    required: u8 = 0
+    in_line: bool = false
+    pending: bool = false
+    visible_space: bool = false
+}
+
+// Only the greatest adjacent requirement survives. Leading and trailing
+// requirements do not contribute characters. An explicit br is different.
+priv fn require_lines(mut out: InnerText, n: u8) {
+    if !out.text.is_empty() && n > out.required { out.required = n }
+}
+
+priv fn emit_inner(mut out: InnerText, s: str) {
+    if s.is_empty() { return }
+    if out.required == 1 { out.text.push("\n") }
+    if out.required == 2 { out.text.push("\n\n") }
+    out.required = 0
+    out.text.push(s)
+}
+
+priv fn new_line(mut out: InnerText) {
+    out.pending = false
+    out.in_line = false
+}
+
+priv fn before_run(mut out: InnerText) {
+    if out.pending && out.visible_space { emit_inner(mut out, " ") }
+    out.pending = false
+    out.in_line = true
+}
+
+priv fn inline_space(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r'
+}
+
+// Carry a possible space across inline siblings, including the identity
+// of the run that contributed it. A block edge or br drops the space.
+priv fn inline_text(mut out: InnerText, raw: str, box: TextBox, visible: bool) {
+    if raw.is_empty() { return }
+    if visible && box.transform == UPPER {
+        // The standard library provides simple scalar case conversion.
+        // Handle sharp s explicitly because the expansion has two letters.
+        let s = std.text.replace(raw, "ß", "SS")
+        if box.turkic { s = std.text.replace(s, "i", "İ") }
+        inline_runs(mut out, std.text.upper(s), box, true)
+    } else if visible && box.transform == LOWER {
+        if box.turkic {
+            let s = std.text.replace(std.text.replace(raw, "I", "ı"), "İ", "i")
+            inline_runs(mut out, std.text.lower(s), box, true)
+        } else { inline_runs(mut out, std.text.lower(raw), box, true) }
+    } else { inline_runs(mut out, raw, box, visible) }
+}
+
+priv fn inline_runs(mut out: InnerText, s: str, box: TextBox, visible: bool) {
+    if box.whitespace == PRESERVE {
+        before_run(mut out)
+        if visible { emit_inner(mut out, s) }
+        if s.byte(s.len() - 1) == '\n' { new_line(mut out) }
+        return
+    }
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\n' && box.whitespace == LINES {
+            new_line(mut out)
+            if visible { emit_inner(mut out, "\n") }
+            i += 1
+        } else if inline_space(c) {
+            if out.in_line && !out.pending {
+                out.pending = true
+                out.visible_space = visible
+            }
+            i += 1
+        } else {
+            let from = i
+            while i < s.len() && !inline_space(s.byte(i)) { i += 1 }
+            before_run(mut out)
+            if visible { emit_inner(mut out, s[from..i]) }
+        }
+    }
+}
+
+priv fn gap_text(doc: Document, pass: Author, boxes: Vec<TextBox>, mut out: InnerText,
+        owner: u64, from: u64, end: u64, inside: bool) {
+    if from == end || owner == 0 || closed_details(doc, owner) { return }
+    let style = pass.report.elements[owner - 1]
+    if style.suppressed || style.content_hidden { return }
+    if doc.nodes[owner].ns == SVG && !boxes[owner].svg_text { return }
+    let kind = boxes[owner].display
+    if kind == SECTION_BOX || kind == ROW_BOX || html_element(doc, owner, "table") { return }
+    inline_text(mut out, doc.text[from..end], boxes[owner], inside && !style.visibility_hidden)
+}
+
+priv fn later_box(doc: Document, pass: Author, boxes: Vec<TextBox>, id: u64, kind: u8) -> bool {
+    let next = next_sibling(doc, id)
+    while next != 0 {
+        if boxes[next].display == kind && !pass.report.elements[next - 1].suppressed { return true }
+        next = next_sibling(doc, next)
+    }
+    false
+}
+
+priv fn row_break(doc: Document, pass: Author, boxes: Vec<TextBox>, id: u64) -> bool {
+    if later_box(doc, pass, boxes, id, ROW_BOX) { return true }
+    let section = parent(doc, id)
+    if boxes[section].display != SECTION_BOX { return false }
+    let next = next_sibling(doc, section)
+    while next != 0 {
+        if boxes[next].display == SECTION_BOX && !pass.report.elements[next - 1].suppressed {
+            let kid = first_child(doc, next)
+            while kid != 0 {
+                if boxes[kid].display == ROW_BOX && !pass.report.elements[kid - 1].suppressed { return true }
+                kid = next_sibling(doc, kid)
+            }
+        }
+        next = next_sibling(doc, next)
+    }
+    false
+}
+
+priv fn emit_option(doc: Document, id: u64, mut out: InnerText) {
+    require_lines(mut out, 1)
+    emit_inner(mut out, option_text(doc, id))
+    require_lines(mut out, 1)
+}
+
+priv fn inner_select(doc: Document, id: u64, mut out: InnerText) {
+    let i = id + 1
+    while i < subtree_end(doc, id) {
+        if html_element(doc, i, "option") {
+            emit_option(doc, i, mut out)
+            i = subtree_end(doc, i)
+        } else if html_element(doc, i, "optgroup") {
+            require_lines(mut out, 1)
+            let option = i + 1
+            while option < subtree_end(doc, i) {
+                if html_element(doc, option, "option") {
+                    emit_option(doc, option, mut out)
+                    option = subtree_end(doc, option)
+                } else if html_element(doc, option, "optgroup") { option = subtree_end(doc, option) }
+                else { option += 1 }
+            }
+            require_lines(mut out, 1)
+            i = subtree_end(doc, i)
+        } else { i += 1 }
+    }
+}
+
+priv fn empty_replaced(n: str) -> bool {
+    n == "input" || n == "textarea" || n == "img" || n == "iframe" || n == "canvas"
+        || n == "video" || n == "audio" || n == "meter" || n == "progress" || n == "noembed" || n == "noframes"
+}
+
+priv fn required_count(n: str, kind: u8) -> u8 {
+    if n == "br" || kind == CONTENTS_BOX { return 0 }
+    if n == "p" { return 2 }
+    if kind == BLOCK { return 1 }
+    0
+}
+
+/// Approximate the rendered innerText of an HTML element. Zero selects
+/// the document body. Detached fragments and display:none targets use
+/// raw textContent. See docs/API.md for whitespace and layout limits.
+pub fn inner_text(doc: Document, target: u64, v: Viewport) -> str fails { Limit } {
+    if target >= doc.nodes.len() { return "" }
+    if doc.fragment {
+        if target == 0 { return doc.text.clone() }
+        return text_content(doc, target).to_owned()
+    }
+    let root = target
+    if root == 0 {
+        for i in 1..doc.nodes.len() {
+            if html_element(doc, i, "body") { root = i; break }
+        }
+    }
+    if root == 0 { return "" }
+    let pass = style_pass(doc, v)?
+    let node = root
+    while node != 0 {
+        if pass.report.elements[node - 1].content_hidden { return "" }
+        node = parent(doc, node)
+    }
+    if pass.report.elements[root - 1].suppressed { return text_content(doc, root).to_owned() }
+    let out = InnerText {}
+    if html_element(doc, root, "select") { inner_select(doc, root, mut out); return out.text }
+    if html_element(doc, root, "option") { return option_text(doc, root) }
+    if html_element(doc, root, "object") { return text_content(doc, root).to_owned() }
+    if empty_replaced(tag_name(doc, root)) { return "" }
+    let boxes = text_boxes(doc, pass)
+    // An inline target can start or end in a space belonging to a shared
+    // line. Include its surrounding formatting context for whitespace only.
+    let start = root
+    while start > 1 && (boxes[start].display == ON || boxes[start].display == CONTENTS_BOX) {
+        let p = parent(doc, start)
+        if p == 0 || html_element(doc, p, "select") { break }
+        start = p
+    }
+    let stop = subtree_end(doc, root)
+    let id = start
+    let at = doc.nodes[id].first_byte.to_u64()
+    let entering = true
+    while true {
+        let style = pass.report.elements[id - 1]
+        let kind = boxes[id].display
+        let n = tag_name(doc, id)
+        let inside = id >= root && id < stop
+        let emit = inside && !style.visibility_hidden && !style.content_hidden && !style.suppressed
+        let boundary = kind == BLOCK || kind == ROW_BOX || kind == CELL_BOX
+        let child = first_child(doc, id)
+        let descend = !style.suppressed && !style.content_hidden && n != "select" && n != "option" && !empty_replaced(n) && n != "object"
+        if entering {
+            let from = doc.nodes[id].first_byte.to_u64()
+            let p = parent(doc, id)
+            if from > at { gap_text(doc, pass, boxes, mut out, p, at, from, p >= root && p < stop) }
+            at = from
+            if !style.suppressed {
+                if kind == INLINE_BOX { before_run(mut out); new_line(mut out) }
+                if boundary { new_line(mut out) }
+                if emit && id != root { require_lines(mut out, required_count(n, kind)) }
+                if emit && n == "select" { inner_select(doc, id, mut out) }
+                if emit && n == "option" { emit_option(doc, id, mut out) }
+                if child != 0 && descend { id = child; continue }
+            }
+        }
+        let end = doc.nodes[id].last_byte.to_u64()
+        if !style.suppressed {
+            if descend && end > at { gap_text(doc, pass, boxes, mut out, id, at, end, inside) }
+            if boundary || n == "br" { new_line(mut out) }
+            if emit && id != root {
+                if n == "br" { emit_inner(mut out, "\n") }
+                else if kind == CELL_BOX && later_box(doc, pass, boxes, id, CELL_BOX) { emit_inner(mut out, "\t") }
+                else if kind == ROW_BOX && row_break(doc, pass, boxes, id) { emit_inner(mut out, "\n") }
+                else { require_lines(mut out, required_count(n, kind)) }
+            }
+            if kind == INLINE_BOX { out.pending = false; out.in_line = true }
+        }
+        if out.text.len() > 16777216 { fail Limit { kind: "inner text" } }
+        if id == start { break }
+        at = end
+        let next = next_sibling(doc, id)
+        entering = next != 0
+        id = if entering { next } else { parent(doc, id) }
+    }
+    out.text
+}

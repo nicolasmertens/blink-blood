@@ -28,3 +28,5 @@ node tests/tables.mjs
 node tests/images.mjs "$core/html/parser/html_srcset_parser_test.cc"
 node tests/sizes.mjs "$core/css/parser"
 node tests/styles.mjs
+node tests/inner_text.mjs
+node tests/inner_wpt.mjs
