@@ -11,14 +11,18 @@ assert.match(cpu,/^\d+$/,'Use taskset -c with one allowed CPU');
 const meta = {platform:platform(),kernel:release(),arch:arch(),model:cpus()[0].model,
   cpu,node:process.version,chrome:VERSION,revision:REVISION, ...settings};
 const binaries = {}, cases = [];
+const orders = [
+  ['blood','compact','chrome'], ['compact','chrome','blood'], ['chrome','blood','compact'],
+  ['chrome','compact','blood'], ['blood','chrome','compact'], ['compact','blood','chrome']
+];
 for (const count of [8,128,1024]) {
   for (const op of ['links','snapshot']) {
-    const row = {op, count, blood:[], chrome:[]};
+    const row = {op, count, blood:[], compact:[], chrome:[]};
     for (let trial=0; trial<settings.trials; trial++) {
       const pair = {};
-      const order = (trial + cases.length) % 2 ? ['chrome','blood'] : ['blood','chrome'];
+      const order = orders[(trial+cases.length)%orders.length];
       for (const engine of order) {
-        const wrapper = engine==='blood' && process.env.BLOOD_TRIAL;
+        const wrapper = engine!=='chrome' && process.env.BLOOD_TRIAL;
         const args = [engine,op,count,settings.warmup,settings.runs].map(String);
         const proc = wrapper || process.execPath;
         const result = JSON.parse(execFileSync(proc,wrapper ? args : ['bench/trial.mjs', ...args],
@@ -30,6 +34,9 @@ for (const count of [8,128,1024]) {
         assert.equal(result.count,count);
         assert.equal(result.elapsedUs.length,settings.runs);
         assert.equal(result.samples.length,4);
+        assert.equal(result.answers.length,8);
+        assert.ok(result.firstUs>0 && result.elapsedUs.every(x=>x>0));
+        assert.ok(result.samples.every(x=>x.pssKiB>0 && x.privateKiB>0));
         const executable = {bytes:result.executableBytes,sha256:result.executableSha256};
         binaries[engine] ??= executable;
         assert.deepEqual(binaries[engine],executable,'binary changed during benchmark');

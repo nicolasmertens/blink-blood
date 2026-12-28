@@ -13,11 +13,11 @@ import {fixture} from './fixture.mjs';
 
 const [engine, op, ...args] = process.argv.slice(2);
 const [count, warmup, runs] = args.map(Number);
-assert.ok(['blood','chrome'].includes(engine) && ['links','snapshot'].includes(op));
+assert.ok(['blood','compact','chrome'].includes(engine) && ['links','snapshot'].includes(op));
 assert.ok([count,warmup,runs].every(n=>Number.isSafeInteger(n) && n>0 && n<=8192));
 const pages = Array.from({length:8},(_,i)=>fixture(count,i));
-const reader = process.env.READER || 'build/reader';
-const exe = realpathSync(engine==='blood' ? reader : process.env.CHROME);
+const reader = engine==='compact' ? 'build/reader-small' : 'build/reader';
+const exe = realpathSync(engine==='chrome' ? process.env.CHROME : reader);
 const cpuList = pid => readFileSync('/proc/'+pid+'/status','utf8').match(/^Cpus_allowed_list:\s*(\S+)/m)[1];
 const cpu = cpuList('self');
 assert.match(cpu,/^\d+$/,'Run with taskset -c on a single logical CPU');
@@ -100,9 +100,11 @@ class Browser extends Chrome {
 const size = statSync(exe).size;
 const fileHash = createHash('sha256');
 const payload = pages.map(p=>digest(p));
+assert.equal(new Set(payload).size,8);
+assert.equal(new Set(pages.map(p=>Buffer.byteLength(p))).size,1);
 const elapsedUs = [], answers = [], samples = [];
 const start = now();
-const worker = engine === 'blood' ? new Reader() : new Browser();
+const worker = engine === 'chrome' ? new Browser() : new Reader();
 try {
   await worker.start();
   let firstUs, bytes;
@@ -119,6 +121,7 @@ try {
     // Validation and memory sampling are outside request timing.
     const wire = JSON.stringify(response);
     if (i===0) bytes = Buffer.byteLength(wire);
+    assert.equal(Buffer.byteLength(wire),bytes);
     const answer = digest(wire);
     if (answers[idx]) assert.equal(answer,answers[idx]);
     answers[idx] = answer;
