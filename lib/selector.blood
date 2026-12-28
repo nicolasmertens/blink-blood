@@ -1,0 +1,271 @@
+// Independent selector compiler over the CSS token port. See Selectors 4
+// and CSS Syntax 3 (An+B). Groups are stored after their dependencies.
+namespace blink
+
+pub struct SelectorError {
+    pub kind: str
+    pub token: u64
+}
+
+priv struct Filter {
+    kind: str
+    name: str = ""
+    op: str = ""
+    value: str = ""
+    flag: str = ""
+    a: i64 = 0
+    b: i64 = 0
+    group: u64 = 0
+}
+
+priv struct Step {
+    axis: u8
+    filters: Vec<Filter> = []
+}
+
+priv struct Chain { steps: Vec<Step> = [] }
+
+priv struct SelectorGroup {
+    relative: bool
+    choices: Vec<Chain> = []
+}
+
+pub struct Selector {
+    priv groups: Vec<SelectorGroup>
+}
+
+priv fn token_at(ts: Vec<CssToken>, i: u64, kind: str) -> bool {
+    i < ts.len() && ts[i].kind == kind
+}
+
+priv fn delim_at(ts: Vec<CssToken>, i: u64, value: str) -> bool {
+    token_at(ts, i, "delim") && ts[i].value == value
+}
+
+priv fn spaces(ts: Vec<CssToken>, mut i: u64) -> bool {
+    let before = i
+    while token_at(ts, i, "space") { i += 1 }
+    i > before
+}
+
+priv fn combinator(ts: Vec<CssToken>, mut i: u64) -> u8 {
+    if delim_at(ts, i, ">") || delim_at(ts, i, "+") || delim_at(ts, i, "~") {
+        let axis = ts[i].value.byte(0)
+        i += 1
+        spaces(ts, mut i)
+        return axis
+    }
+    ' '
+}
+
+priv fn attribute_filter(ts: Vec<CssToken>, mut i: u64) -> Filter fails { SelectorError } {
+    i += 1
+    spaces(ts, mut i)
+    if !token_at(ts, i, "ident") { fail SelectorError { kind: "attribute", token: i } }
+    let filter = Filter { kind: "attr", name: ts[i].value.clone() }
+    i += 1
+    spaces(ts, mut i)
+    if token_at(ts, i, "]") {
+        i += 1
+        return filter
+    }
+    if delim_at(ts, i, "=") { filter.op = "=" }
+    else if token_at(ts, i, "~=") || token_at(ts, i, "|=") || token_at(ts, i, "^=")
+            || token_at(ts, i, "$=") || token_at(ts, i, "*=") { filter.op = ts[i].kind.clone() }
+    else { fail SelectorError { kind: "operator", token: i } }
+    i += 1
+    spaces(ts, mut i)
+    if !token_at(ts, i, "ident") && !token_at(ts, i, "string") {
+        fail SelectorError { kind: "value", token: i }
+    }
+    filter.value = ts[i].value.clone()
+    i += 1
+    spaces(ts, mut i)
+    if token_at(ts, i, "ident") {
+        filter.flag = std.text.ascii_lower_str(ts[i].value)
+        if filter.flag != "i" { fail SelectorError { kind: "flag", token: i } }
+        i += 1
+        spaces(ts, mut i)
+    }
+    if !token_at(ts, i, "]") { fail SelectorError { kind: "bracket", token: i } }
+    i += 1
+    filter
+}
+
+priv fn coefficient(value: str, i: u64, signed: bool) -> i64 fails { SelectorError } {
+    let start: u64 = 0
+    let minus = value.starts_with("-")
+    if signed && (minus || value.starts_with("+")) { start = 1 }
+    if start == value.len() { fail SelectorError { kind: "integer", token: i } }
+    let n: i64 = 0
+    for j in start..value.len() {
+        let c = value.byte(j)
+        if !digit(c) { fail SelectorError { kind: "integer", token: i } }
+        n = n * 10 + (c - '0').to_i64()
+        if n > 2147483647 { fail SelectorError { kind: "integer", token: i } }
+    }
+    if minus { return -n }
+    n
+}
+
+// CSS tokenizes 2n-3 as a dimension with unit "n-3", n- 3 as an
+// identifier and a number, and n+3 as an identifier and a signed number.
+priv fn progression(ts: Vec<CssToken>, mut i: u64, mut filter: Filter) fails { SelectorError } {
+    spaces(ts, mut i)
+    if token_at(ts, i, "number") {
+        filter.b = coefficient(ts[i].value, i, true)?
+        i += 1
+        return
+    }
+    let head = ""
+    if token_at(ts, i, "dimension") {
+        filter.a = coefficient(ts[i].value, i, true)?
+        head = std.text.ascii_lower_str(ts[i].unit)
+    } else {
+        let plus = delim_at(ts, i, "+")
+        if plus { i += 1 }
+        if !token_at(ts, i, "ident") { fail SelectorError { kind: "nth", token: i } }
+        head = std.text.ascii_lower_str(ts[i].value)
+        if !plus && (head == "odd" || head == "even") {
+            filter.a = 2
+            if head == "odd" { filter.b = 1 }
+            i += 1
+            return
+        }
+        filter.a = 1
+        if !plus && head.starts_with("-") {
+            filter.a = -1
+            let tail = head[1..].clone()
+            head = move tail
+        }
+    }
+    i += 1
+    if head.starts_with("n-") && head.len() > 2 {
+        let magnitude = coefficient(head[2..], i - 1, false)?
+        filter.b = -magnitude
+        return
+    }
+    if head != "n" && head != "n-" { fail SelectorError { kind: "nth", token: i - 1 } }
+    spaces(ts, mut i)
+    let sign: i64 = if head == "n-" { -1 } else { 0 }
+    if sign == 0 && (delim_at(ts, i, "+") || delim_at(ts, i, "-")) {
+        sign = if ts[i].value == "+" { 1 } else { -1 }
+        i += 1
+        spaces(ts, mut i)
+    }
+    if sign != 0 {
+        if !token_at(ts, i, "number") { fail SelectorError { kind: "nth", token: i } }
+        filter.b = sign * coefficient(ts[i].value, i, false)?
+        i += 1
+    } else if token_at(ts, i, "number") {
+        let s = ts[i].value
+        if !s.starts_with("-") && !s.starts_with("+") { fail SelectorError { kind: "nth", token: i } }
+        filter.b = coefficient(s, i, true)?
+        i += 1
+    }
+}
+
+priv fn pseudo(ts: Vec<CssToken>, mut i: u64, mut plan: Selector, depth: u64, inside_has: bool) -> Filter fails { SelectorError } {
+    i += 1
+    if token_at(ts, i, "ident") {
+        let name = std.text.ascii_lower_str(ts[i].value)
+        i += 1
+        if name == "root" || name == "scope" || name == "empty" || name == "first-child"
+                || name == "last-child" || name == "only-child" || name == "first-of-type"
+                || name == "last-of-type" || name == "only-of-type" || name == "any-link"
+                || name == "link" {
+            return Filter { kind: move name, b: 1 }
+        }
+        fail SelectorError { kind: "pseudo", token: i - 1 }
+    }
+    if !token_at(ts, i, "function") { fail SelectorError { kind: "pseudo", token: i } }
+    let name = std.text.ascii_lower_str(ts[i].value)
+    let filter = Filter { kind: name.clone() }
+    i += 1
+    if name == "is" || name == "where" || name == "not" || name == "has" {
+        if inside_has && name == "has" { fail SelectorError { kind: "nested-has", token: i - 1 } }
+        let relative = name == "has"
+        filter.group = selector_group(ts, mut i, mut plan, depth + 1, relative, inside_has || relative)?
+    } else if name == "nth-child" || name == "nth-last-child" || name == "nth-of-type" || name == "nth-last-of-type" {
+        progression(ts, mut i, mut filter)?
+        spaces(ts, mut i)
+        if token_at(ts, i, "ident") && std.text.eq_ignore_ascii_case(ts[i].value, "of") && name.ends_with("child") {
+            i += 1
+            filter.group = selector_group(ts, mut i, mut plan, depth + 1, false, inside_has)?
+        }
+    } else {
+        fail SelectorError { kind: "pseudo", token: i - 1 }
+    }
+    spaces(ts, mut i)
+    if !token_at(ts, i, ")") { fail SelectorError { kind: "parenthesis", token: i } }
+    i += 1
+    filter
+}
+
+priv fn compound(ts: Vec<CssToken>, mut i: u64, mut plan: Selector, depth: u64, inside_has: bool, axis: u8) -> Step fails { SelectorError } {
+    let part = Step { axis }
+    let start = i
+    if token_at(ts, i, "ident") {
+        part.filters.push(Filter { kind: "tag", value: ts[i].value.clone() })
+        i += 1
+    } else if delim_at(ts, i, "*") {
+        i += 1
+    }
+    while i < ts.len() {
+        if token_at(ts, i, "hash-id") {
+            part.filters.push(Filter { kind: "id", value: ts[i].value.clone() })
+            i += 1
+        } else if delim_at(ts, i, ".") {
+            i += 1
+            if !token_at(ts, i, "ident") { fail SelectorError { kind: "class", token: i } }
+            part.filters.push(Filter { kind: "class", value: ts[i].value.clone() })
+            i += 1
+        } else if token_at(ts, i, "[") {
+            part.filters.push(attribute_filter(ts, mut i)?)
+        } else if token_at(ts, i, ":") {
+            part.filters.push(pseudo(ts, mut i, mut plan, depth, inside_has)?)
+        } else {
+            break
+        }
+    }
+    if i == start { fail SelectorError { kind: "compound", token: i } }
+    part
+}
+
+priv fn selector_group(ts: Vec<CssToken>, mut i: u64, mut plan: Selector, depth: u64, relative: bool, inside_has: bool) -> u64 fails { SelectorError } {
+    if depth > 12 { fail SelectorError { kind: "depth", token: i } }
+    let group = SelectorGroup { relative }
+    while true {
+        spaces(ts, mut i)
+        let chain = Chain {}
+        let axis: u8 = if relative { combinator(ts, mut i) } else { 0 }
+        while true {
+            chain.steps.push(compound(ts, mut i, mut plan, depth, inside_has, axis)?)
+            let blank = spaces(ts, mut i)
+            if i == ts.len() || token_at(ts, i, ",") || token_at(ts, i, ")") { break }
+            axis = combinator(ts, mut i)
+            if axis == ' ' && !blank { fail SelectorError { kind: "combinator", token: i } }
+        }
+        group.choices.push(move chain)
+        if !token_at(ts, i, ",") { break }
+        i += 1
+    }
+    if plan.groups.len() >= 32 { fail SelectorError { kind: "groups", token: i } }
+    plan.groups.push(move group)
+    plan.groups.len()
+}
+
+/// Parse once for repeated queries. Unsupported and malformed syntax fail
+/// explicitly, including unsupported alternatives inside forgiving lists.
+pub fn compile_selector(s: str) -> Selector fails { SelectorError } {
+    if s.len() > 8192 { fail SelectorError { kind: "length", token: 0 } }
+    let ts = css_tokens(s, false) catch {
+        Limit { .. } => fail SelectorError { kind: "length", token: 0 }
+    }
+    if ts.len() > 512 { fail SelectorError { kind: "tokens", token: 512 } }
+    let plan = Selector { groups: [] }
+    let at: u64 = 0
+    selector_group(ts, mut at, mut plan, 0, false, false)?
+    if at != ts.len() { fail SelectorError { kind: "trailing", token: at } }
+    plan
+}

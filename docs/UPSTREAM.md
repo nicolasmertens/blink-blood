@@ -110,3 +110,14 @@ differently. A zero slot width gives infinite density, encoded as JSON null.
 The test reader extracts the default, legacy and two-dimensional cases in
 html_srcset_parser_test.cc. Width -1 is accepted as an unused sentinel on
 density-only input.
+
+## Selector matching
+
+The query compiler and matcher are original Blood code based on
+[Selectors Level 4](https://www.w3.org/TR/selectors-4/) and
+[CSS Syntax Level 3](https://www.w3.org/TR/css-syntax-3/#anb).
+They use the ported tokenizer. Groups run in dependency order.
+Each combinator propagates a set of element IDs in one traversal.
+Relative selectors in :has() propagate backwards. The parser rejects
+unsupported alternatives even in forgiving selector lists. It implements
+no style engine, dynamic element state or pseudo-elements.

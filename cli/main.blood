@@ -22,6 +22,8 @@ priv fn run(req: Request) -> str {
         "decode" => std.json.encode(blink.decode(req.input, false))
         "attribute" => std.json.encode(blink.decode(req.input, true))
         "tree" => document(req)
+        "query" => document(req)
+        "ids" => document(req)
         "srcset" => image(req)
         "css" => {
             let tokens = blink.css_tokens(req.input, req.ranges) catch {

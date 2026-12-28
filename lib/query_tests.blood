@@ -1,0 +1,35 @@
+namespace blink
+
+test "selectors return document order without duplicates" {
+    let doc = parse("<!doctype html><main><p id=a>A<a href=x>X</a><p class='A b'>B<a>Y</a></main>")?
+    let ids = query(doc, "p.b, main > p#a, p:has(> a[href]), .A")?
+    assert ids.len() == 2
+    assert ids[0] == 5 && ids[1] == 7
+    assert query(doc, "p + p a:not([href])")?[0] == 8
+    assert query(doc, "p ~ p :is(a, area)")?[0] == 8
+    assert query(doc, "p:has(+ p > a:not([href]))")?[0] == 5
+    assert query(doc, ".a")?.is_empty()
+}
+
+test "nth operations count all eligible siblings and run in either direction" {
+    let doc = parse("<ul><li>a<li class=x>b<li>c<li class=x>d<li>e</ul>")?
+    assert query(doc, "li:nth-child(-n + 3)")?.len() == 3
+    assert query(doc, "li:nth-child(2n-1)")?.len() == 3
+    assert query(doc, "li:nth-child(2 of .x)")?[0] == 8
+    assert query(doc, "li:nth-last-child(2 of .x)")?[0] == 6
+    assert query(doc, "li:nth-of-type(even)")?.len() == 2
+    assert query(doc, "li:nth-last-of-type(5)")?[0] == 5
+    assert query(doc, "li:only-of-type")?.is_empty()
+}
+
+test "selector case, escape, flags and invalid syntax" {
+    let doc = parse("<p id=Foo class='a:b' data-x=AbC>Hello")?
+    assert query(doc, "#foo.a\\:b[data-x^=a i]")?.len() == 1
+    assert query(doc, "[data-x$=bc]")?.is_empty()
+    assert query(doc, "[data-x*=b]")?.len() == 1
+    let invalid = ["", "div,", ":nth-child(1n+)", ":has(:has(a))", ":hover", "[foo=]", "a::after", "a >"]
+    for s in invalid {
+        let q = try { compile_selector(s)? }
+        assert q.is_err()
+    }
+}

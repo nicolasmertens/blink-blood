@@ -1,0 +1,213 @@
+// Independent matching over a preorder index. Each group yields a byte
+// per element. A combinator needs one pass, including inside :has().
+namespace blink
+
+priv fn equal_case(a: str, b: str, fold: bool) -> bool {
+    if fold { return std.text.eq_ignore_ascii_case(a, b) }
+    a == b
+}
+
+priv fn word_in(s: str, word: str, fold: bool) -> bool {
+    if word.is_empty() { return false }
+    let i: u64 = 0
+    while i < s.len() {
+        i = skip_space(s, i)
+        let start = i
+        while i < s.len() && !space(s.byte(i)) { i += 1 }
+        if i - start == word.len() && equal_case(s[start..i], word, fold) { return true }
+    }
+    false
+}
+
+priv fn html_case_insensitive(n: str) -> bool {
+    n == "accept" || n == "accept-charset" || n == "align" || n == "alink"
+        || n == "axis" || n == "bgcolor" || n == "charset" || n == "checked"
+        || n == "clear" || n == "codetype" || n == "color" || n == "compact"
+        || n == "declare" || n == "defer" || n == "dir" || n == "direction"
+        || n == "disabled" || n == "enctype" || n == "face" || n == "frame"
+        || n == "hreflang" || n == "http-equiv" || n == "lang" || n == "language"
+        || n == "link" || n == "media" || n == "method" || n == "multiple"
+        || n == "nohref" || n == "noresize" || n == "noshade" || n == "nowrap"
+        || n == "readonly" || n == "rel" || n == "rev" || n == "rules"
+        || n == "scope" || n == "scrolling" || n == "selected" || n == "shape"
+        || n == "target" || n == "text" || n == "type" || n == "valign"
+        || n == "valuetype" || n == "vlink"
+}
+
+priv fn key_matches(actual: str, value: str, op: str, fold: bool) -> bool {
+    if op == "=" { return equal_case(actual, value, fold) }
+    if op == "~=" { return word_in(actual, value, fold) }
+    let n = value.len()
+    if n > actual.len() { return false }
+    if op == "|=" {
+        if actual.len() != n && actual.byte(n) != '-' { return false }
+        if fold { return std.bytes.eq_ignore_ascii_case(actual, 0, n, value) }
+        return actual.starts_with(value)
+    }
+    if n == 0 { return false }
+    if op == "^=" {
+        if fold { return std.bytes.eq_ignore_ascii_case(actual, 0, n, value) }
+        return actual.starts_with(value)
+    }
+    if op == "$=" {
+        if fold { return std.bytes.eq_ignore_ascii_case(actual, actual.len() - n, actual.len(), value) }
+        return actual.ends_with(value)
+    }
+    if fold { return std.text.ascii_lower_str(actual).contains(std.text.ascii_lower_str(value)) }
+    actual.contains(value)
+}
+
+priv fn attribute_matches(doc: Document, id: u64, f: Filter) -> bool {
+    let html = doc.nodes[id].ns == 0
+    for entry in attributes(doc, id) {
+        if !std.text.eq_ignore_ascii_case(entry.name, f.name) { continue }
+        if f.op.is_empty() { return true }
+        let fold = f.flag == "i" || (f.flag == "" && html && html_case_insensitive(entry.name))
+        return key_matches(entry.value, f.value, f.op, fold)
+    }
+    false
+}
+
+priv fn match_one(doc: Document, id: u64, f: Filter, masks: Vec<Vec<u8>>) -> bool {
+    match f.kind {
+        "tag" => std.text.eq_ignore_ascii_case(tag_name(doc, id), f.value)
+        "id" => {
+            let .Some(s) = attr(doc, id, "id") else { return false }
+            equal_case(s, f.value, !doc.standards)
+        }
+        "class" => {
+            let .Some(s) = attr(doc, id, "class") else { return false }
+            word_in(s, f.value, !doc.standards)
+        }
+        "attr" => attribute_matches(doc, id, f)
+        "empty" => doc.nodes[id].last == 0 && doc.nodes[id].first_byte == doc.nodes[id].last_byte
+        "first-child" => previous(doc, id) == 0
+        "last-child" => next_sibling(doc, id) == 0
+        "only-child" => previous(doc, id) == 0 && next_sibling(doc, id) == 0
+        "root" => id == 1
+        "scope" => id == 1
+        "not" => masks[f.group - 1][id] == 0
+        "link" => link_element(doc, id)
+        "any-link" => link_element(doc, id)
+        _ => masks[f.group - 1][id] != 0
+    }
+}
+
+priv fn link_element(doc: Document, id: u64) -> bool {
+    let n = tag_name(doc, id)
+    if doc.nodes[id].ns == SVG && n == "a" {
+        return attr(doc, id, "href").is_some() || attr(doc, id, "xlink:href").is_some()
+    }
+    doc.nodes[id].ns == 0 && (n == "a" || n == "area") && attr(doc, id, "href").is_some()
+}
+
+priv fn meets(n: i64, a: i64, b: i64) -> bool {
+    if a == 0 { return n == b }
+    let delta = n - b
+    (delta == 0 || (delta > 0) == (a > 0)) && delta % a == 0
+}
+
+// Count all eligible siblings, including those filtered out by another
+// term in this compound. The document element has the document as parent.
+priv fn positions(doc: Document, f: Filter, masks: Vec<Vec<u8>>, back: bool, mut hits: Vec<u8>) {
+    let typed = f.kind.ends_with("of-type")
+    let by_name = std.Map.new<str, i64>()
+    for up in 0..doc.nodes.len() {
+        if up != 0 && doc.nodes[up].last == 0 { continue }
+        let id = up + 1
+        if back && up != 0 { id = doc.nodes[up].last.to_u64() }
+        let index: i64 = 0
+        if typed { by_name.clear() }
+        while id != 0 {
+            if f.group == 0 || masks[f.group - 1][id] != 0 {
+                if typed {
+                    let key = tag_name(doc, id).to_owned()
+                    std.text.push_scalar(mut key, doc.nodes[id].ns.to_u32())
+                    index = (by_name.lookup(key) ?? 0) + 1
+                    by_name.insert(move key, index)
+                } else {
+                    index += 1
+                }
+                if !meets(index, f.a, f.b) { hits[id] = 0 }
+            } else {
+                hits[id] = 0
+            }
+            id = if back { previous(doc, id) } else { next_sibling(doc, id) }
+        }
+    }
+}
+
+priv fn filter_step(doc: Document, step: Step, masks: Vec<Vec<u8>>, mut hits: Vec<u8>) {
+    for f in step.filters {
+        if f.kind.starts_with("nth-") || f.kind.ends_with("of-type") {
+            let back = f.kind.starts_with("last-") || f.kind.starts_with("nth-last-")
+            positions(doc, f, masks, back, mut hits)
+            if f.kind == "only-of-type" { positions(doc, f, masks, true, mut hits) }
+        } else {
+            for id in 1..hits.len() {
+                if hits[id] != 0 && !match_one(doc, id, f, masks) { hits[id] = 0 }
+            }
+        }
+    }
+}
+
+// Forward: propagate from parent/previous sibling. Reverse: project the
+// matching descendants/siblings back onto possible :has() subjects.
+priv fn relate(doc: Document, axis: u8, prior: Vec<u8>, reverse: bool) -> Vec<u8> {
+    let result = std.Vec.filled<u8>(prior.len(), 0)
+    let up = axis == ' ' || axis == '>'
+    let transitive = axis == ' ' || axis == '~'
+    for k in 1..prior.len() {
+        let id = if reverse { prior.len() - k } else { k }
+        let target = if up { parent(doc, id) } else { previous(doc, id) }
+        if target == 0 { continue }
+        let src = if reverse { id } else { target }
+        let dst = if reverse { target } else { id }
+        if prior[src] != 0 || (transitive && result[src] != 0) { result[dst] = 1 }
+    }
+    result
+}
+
+priv fn match_group(doc: Document, group: SelectorGroup, masks: Vec<Vec<u8>>) -> Vec<u8> {
+    let n = doc.nodes.len()
+    let combined = std.Vec.filled<u8>(n, 0)
+    for chain in group.choices {
+        let hits = std.Vec.filled<u8>(n, 1)
+        hits[0] = 0
+        let size = chain.steps.len()
+        for k in 0..size {
+            let i = if group.relative { size - 1 - k } else { k }
+            let axis = chain.steps[i].axis
+            if !group.relative && axis != 0 { hits = relate(doc, axis, hits, false) }
+            filter_step(doc, chain.steps[i], masks, mut hits)
+            if group.relative { hits = relate(doc, axis, hits, true) }
+        }
+        if group.choices.len() == 1 { return hits }
+        for id in 1..n {
+            if hits[id] != 0 { combined[id] = 1 }
+        }
+    }
+    combined
+}
+
+/// Evaluate a compiled selector against a document, in document order.
+pub fn query_with(doc: Document, plan: Selector) -> Vec<u64> {
+    let masks: Vec<Vec<u8>> = []
+    for group in plan.groups {
+        let hits = match_group(doc, group, masks)
+        masks.push(move hits)
+    }
+    let result: Vec<u64> = []
+    let last = masks.len() - 1
+    for id in 1..doc.nodes.len() {
+        if masks[last][id] != 0 { result.push(id) }
+    }
+    result
+}
+
+/// Query with a CSS selector. Reuse compile_selector and query_with when
+/// applying a fixed query to many documents.
+pub fn query(doc: Document, selector: str) -> Vec<u64> fails { SelectorError } {
+    let plan = compile_selector(selector)?
+    query_with(doc, plan)
+}
