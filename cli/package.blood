@@ -1,0 +1,7 @@
+Package {
+    name: "reader"
+    version: "0.1.0"
+    entry: "reader.main"
+    deps: [Dep { name: "blink", caps: [] }]
+    caps: [.Stdio, .Env]
+}

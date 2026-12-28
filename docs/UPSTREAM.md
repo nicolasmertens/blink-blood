@@ -1,0 +1,39 @@
+# Source record
+
+This is an independent translation of selected Blink code to Blood.
+The source is [Chromium 158.0.8127.88](https://chromium.googlesource.com/chromium/src/+/0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e/third_party/blink/renderer/core/).
+Commit `0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e` is both the tag target and
+the revision reported by the reference Chrome Headless Shell. Reference tests
+check the product version and revision before comparing any output.
+
+## Character references
+
+- [html_entity_parser.cc](https://chromium.googlesource.com/chromium/src/+/0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e/third_party/blink/renderer/core/html/parser/html_entity_parser.cc)
+  contributes numeric and named reference handling, C1 mappings, attribute
+  ambiguity and invalid scalar replacement in `lib/entities.blood`.
+- [html_entity_search.cc](https://chromium.googlesource.com/chromium/src/+/0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e/third_party/blink/renderer/core/html/parser/html_entity_search.cc)
+  contributes the narrowing prefix interval and most recent match. A cursor
+  over a complete UTF-8 string replaces pushback in segmented UTF-16 input.
+- [html_entity_names.csv](https://chromium.googlesource.com/chromium/src/+/0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e/third_party/blink/renderer/core/html/parser/html_entity_names.csv)
+  supplies 2,231 name-to-codepoint mappings. `tools/entities.py` sorts and
+  packs the factual table into read-only arrays, including a final offset.
+  Regenerate with `python3 tools/entities.py path/to/html_entity_names.csv`.
+  Pass `--check` to compare without writing. The generator verifies the
+  SHA-256 of the source file first.
+
+## Toolchain
+
+[Blood v0.0.23](https://github.com/anomalyco/blood/tree/f3fc22cb0beab5bef698feaf274a7d472deb61af)
+is a build prerequisite. The compiler identifies itself as 0.0.23 (#304e45c1).
+The source release tag resolves to `f3fc22cb0beab5bef698feaf274a7d472deb61af`.
+No compiler or prebuilt binary is included.
+
+## Redistribution
+
+Original work is under [BSD-3-Clause](../LICENSE). Keep the original
+[Chromium](../licenses/Chromium.txt) and
+[Blink notices](../licenses/Blink.txt) with the source, including the
+conditions for each file. Reproduce the notices in documentation or other
+materials supplied with binary distributions. For builds that include the
+Blood runtime also consult the toolchain's LICENSE, THIRD-PARTY-NOTICES.md
+and UNICODE-LICENSE.txt. No affiliation with the upstream projects is implied.

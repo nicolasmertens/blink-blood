@@ -1,0 +1,66 @@
+namespace reader
+
+priv const MAX_LINE: u64 = 16777216
+
+@derive(std.Json)
+priv struct Request {
+    op: str
+    input: str
+    selector: str = ""
+    src: str = ""
+    width: f64 = 1024.0
+    dpr: f64 = 1.0
+}
+
+priv fn run(req: Request) -> str {
+    match req.op {
+        "decode" => std.json.encode(blink.decode(req.input, false))
+        "attribute" => std.json.encode(blink.decode(req.input, true))
+        _ => r#"{"error":"operation"}"#
+    }
+}
+
+priv fn dispatch(s: str) -> str {
+    let req = std.json.decode<Request>(s) catch {
+        std.json.Bad { .. } => return r#"{"error":"request"}"#
+    }
+    run(req)
+}
+
+priv fn batch() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let buf = std.bytes.Bytes.new()
+    let scanned: u64 = 0
+    while true {
+        let n = std.sys.Stdio.read_in(mut buf)?
+        let start: u64 = 0
+        while scanned < buf.len() {
+            let at = std.bytes.find_byte(buf, scanned, buf.len(), 10)
+            if at - start > MAX_LINE { return 2 }
+            if at == buf.len() && n != 0 { break }
+            let line = buf.to_str_range(start, at)?
+            let result = dispatch(line)
+            result.push("\n")
+            std.sys.Stdio.write_out(result)?
+            if at == buf.len() { return 0 }
+            start = at + 1
+            scanned = start
+        }
+        if n == 0 { return 0 }
+        if start > 0 { buf.consume(start) }
+        scanned = buf.len()
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    if args.len() == 1 && args[0] == "batch" { return batch()? }
+    let input = std.sys.Stdio.read_all_bytes(8388608)?.into_str()?
+    let op = if args.len() == 0 { "decode" } else { args[0].clone() }
+    let selector = if args.len() > 1 { args[1].clone() } else { "" }
+    let result = run(Request { op: move op, input: move input, selector: move selector })
+    result.push("\n")
+    std.sys.Stdio.write_out(result)?
+    if result.starts_with(r#"{"error":"#) { return 2 }
+    0
+}

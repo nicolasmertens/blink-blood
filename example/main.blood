@@ -1,0 +1,5 @@
+namespace demo
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(blink.decode("North &amp; South\n", false))?
+}

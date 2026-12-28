@@ -1,0 +1,111 @@
+// Ported from Blink html_entity_parser.cc and html_entity_search.cc.
+// Copyright (C) 2008 Apple Inc. All Rights Reserved.
+// Copyright (C) 2009 Torch Mobile, Inc. http://www.torchmobile.com/
+// Copyright (C) 2010 Google, Inc. All Rights Reserved.
+// Original notices and conditions in licenses/Blink.txt.
+namespace blink
+
+priv const C1: [u32; 32] = [
+    0x20ac, 0x0081, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021,
+    0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008d, 0x017d, 0x008f,
+    0x0090, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014,
+    0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0x009d, 0x017e, 0x0178
+]
+
+priv fn offset(row: u64) -> u64 { ENTRIES[row] & 65535 }
+
+// First row whose next byte is >= key. A completed prefix sorts first.
+priv fn bound(lo: u64, hi: u64, depth: u64, key: u8) -> u64 {
+    let left = lo
+    let right = hi
+    while left < right {
+        let mid = (left + right) / 2
+        let pos = offset(mid) + depth
+        if pos == offset(mid + 1) || NAMES[pos] < key {
+            left = mid + 1
+        } else {
+            right = mid
+        }
+    }
+    left
+}
+
+// Advance the same prefix interval as HTMLEntitySearch::Advance. Delay
+// writing until we know the longest match and have checked its suffix.
+priv fn named(s: str, start: u64, attribute: bool, mut out: str) -> u64 {
+    let initial = s.byte(start).to_u64()
+    let lo = FIRST[initial].to_u64()
+    let hi = FIRST[initial + 1].to_u64()
+    let depth: u64 = 1
+    let best: u64 = 0
+    let end = start
+    while lo < hi {
+        if offset(lo + 1) == offset(lo) + depth {
+            best = ENTRIES[lo]
+            end = start + depth
+        }
+        if start + depth == s.len() { break }
+        let c = s.byte(start + depth)
+        if !(alpha(c) || digit(c) || c == ';') { break }
+        lo = bound(lo, hi, depth, c)
+        hi = bound(lo, hi, depth, c + 1)
+        depth += 1
+    }
+    if end == start { return start }
+    if attribute && s.byte(end - 1) != ';' && end < s.len() {
+        let next = s.byte(end)
+        if alpha(next) || digit(next) || next == '=' { return start }
+    }
+    std.text.push_scalar(mut out, ((best >> 16) & 0x1fffff).to_u32())
+    if (best >> 37) != 0 { std.text.push_scalar(mut out, (best >> 37).to_u32()) }
+    end
+}
+
+priv fn numeric(s: str, start: u64, mut out: str) -> u64 {
+    let at = start + 1
+    let radix: u64 = 10
+    if at < s.len() && (s.byte(at) == 'x' || s.byte(at) == 'X') {
+        at += 1
+        radix = 16
+    }
+    let digits = at
+    let n: u64 = 0
+    while at < s.len() {
+        let d = hex_digit(s.byte(at))
+        if d >= radix { break }
+        if n <= 0x10ffff { n = n * radix + d }
+        at += 1
+    }
+    if at == digits { return start }
+    if at < s.len() && s.byte(at) == ';' { at += 1 }
+    let cp = if n >= 128 && n <= 159 { C1[n - 128] } else { unicode_or_replacement(n) }
+    std.text.push_scalar(mut out, cp)
+    at
+}
+
+priv fn decode_into(s: str, attribute: bool, mut out: str) {
+    let at: u64 = 0
+    while at < s.len() {
+        let amp = std.bytes.find_byte(s, at, s.len(), '&')
+        out.push(s[at..amp])
+        if amp == s.len() { break }
+        let start = amp + 1
+        at = start
+        if start < s.len() {
+            if alpha(s.byte(start)) {
+                at = named(s, start, attribute, mut out)
+            } else if s.byte(start) == '#' {
+                at = numeric(s, start, mut out)
+            }
+        }
+        if at == start { out.push("&") }
+    }
+}
+
+/// Decode references in a complete text or attribute value. This does not
+/// tokenize tags or process raw source newlines.
+pub fn decode(s: str, attribute: bool) -> str {
+    let out = std.text.with_capacity(s.len())
+    decode_into(s, attribute, mut out)
+    out
+}

@@ -1,0 +1,15 @@
+namespace blink
+
+test "named references use the last exact prefix" {
+    assert decode("&am &amp; &notin; &notit;", false) == "&am & ∉ ¬it;"
+    assert decode("&notit; &not=x &not;3", true) == "&notit; &not=x ¬3"
+    assert decode("&copy", true) == "©"
+    assert decode("&nGg; &Afr; &fjlig;", false) == "⋙̸ 𝔄 fj"
+    assert decode("ø&&amp;&", false) == "ø&&&"
+}
+
+test "numeric references consume all digits and repair invalid scalars" {
+    assert decode("&#x80;&#128;&#0;&#xd800;&#1114112;", false) == "€€���"
+    assert decode("&#xa9x&#65!&#x;&#Z", true) == "©xA!&#x;&#Z"
+    assert decode("&#99999999999999999999999999999;", false) == "�"
+}
