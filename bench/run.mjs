@@ -16,7 +16,7 @@ const orders = [
   ['chrome','compact','blood'], ['blood','chrome','compact'], ['compact','blood','chrome']
 ];
 for (const count of [8,128,1024]) {
-  for (const op of ['links','snapshot']) {
+  for (const op of ['links','snapshot','innertext','lookup']) {
     const row = {op, count, blood:[], compact:[], chrome:[]};
     for (let trial=0; trial<settings.trials; trial++) {
       const pair = {};
@@ -41,7 +41,8 @@ for (const count of [8,128,1024]) {
         binaries[engine] ??= executable;
         assert.deepEqual(binaries[engine],executable,'binary changed during benchmark');
         const same = {htmlBytes:result.htmlBytes,answerBytes:result.answerBytes,
-          payload:result.payload,answers:result.answers};
+          payload:result.payload,answers:result.answers,
+          ...(op==='lookup' ? {loaded:result.loaded} : {})};
         row.data ??= same;
         assert.deepEqual(same,row.data,'input or answer differed');
         pair[engine] = {firstUs:result.firstUs, elapsedUs:result.elapsedUs, samples:result.samples};

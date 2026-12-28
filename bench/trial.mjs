@@ -9,13 +9,16 @@ import {hrtime} from 'node:process';
 import assert from 'node:assert/strict';
 import {Chrome} from '../tests/chrome.mjs';
 import {extractLinks, extractSnapshot} from '../tests/reference.mjs';
-import {fixture} from './fixture.mjs';
+import {fixture, readGeneratedText, makeLookup} from './fixture.mjs';
 
 const [engine, op, ...args] = process.argv.slice(2);
 const [count, warmup, runs] = args.map(Number);
-assert.ok(['blood','compact','chrome'].includes(engine) && ['links','snapshot'].includes(op));
+assert.ok(['blood','compact','chrome'].includes(engine) && ['links','snapshot','innertext','lookup'].includes(op));
 assert.ok([count,warmup,runs].every(n=>Number.isSafeInteger(n) && n>0 && n<=8192));
-const pages = Array.from({length:8},(_,i)=>fixture(count,i));
+const reuse = op==='lookup';
+const page = reuse ? fixture(count,0) : '';
+const pages = Array.from({length:8},(_,i)=>reuse
+  ? '#r'+String(count-8+i).padStart(5,'0')+' > a[href]' : fixture(count,i));
 const reader = engine==='compact' ? 'build/reader-small' : 'build/reader';
 const exe = realpathSync(engine==='chrome' ? process.env.CHROME : reader);
 const cpuList = pid => readFileSync('/proc/'+pid+'/status','utf8').match(/^Cpus_allowed_list:\s*(\S+)/m)[1];
@@ -60,14 +63,17 @@ function footprint(root) {
 
 class Reader {
   constructor() {
-    this.proc = spawn(exe, ['batch'], {env: {LANG:'C.UTF-8', PATH:'/usr/bin:/bin'},
+    this.proc = spawn(exe, [reuse ? 'session' : 'batch'], {env: {LANG:'C.UTF-8', PATH:'/usr/bin:/bin'},
       stdio:['pipe','pipe','inherit']});
     this.exited = once(this.proc,'exit');
     this.responses = createInterface({input:this.proc.stdout})[Symbol.asyncIterator]();
   }
-  async start() {}
+  async start() { if (reuse) this.loaded = await this.send({op:'load',input:page}); }
   async request(input) {
-    this.proc.stdin.write(JSON.stringify({op,input})+'\n');
+    return this.send(reuse ? {op:'first',selector:input} : {op,input});
+  }
+  async send(frame) {
+    this.proc.stdin.write(JSON.stringify(frame)+'\n');
     const {value,done} = await this.responses.next();
     if (done) throw new Error('incomplete reader response');
     return JSON.parse(value);
@@ -81,11 +87,12 @@ class Reader {
 class Browser extends Chrome {
   async start() {
     await super.start();
-    const fn = op === 'links' ? extractLinks : extractSnapshot;
+    const fn = reuse ? makeLookup : op === 'links' ? extractLinks : op === 'innertext' ? readGeneratedText : extractSnapshot;
     const {result} = await this.send('Runtime.evaluate',
-      {expression:'('+fn.toString()+')',returnByValue:false},this.session);
+      {expression:'('+fn.toString()+')'+(reuse?'()':''),returnByValue:false},this.session);
     this.fn = result.objectId;
     assert.ok(this.fn);
+    if (reuse) this.loaded = await this.request(page);
   }
   async request(input) {
     const {result,exceptionDetails} = await this.send('Runtime.callFunctionOn',{
@@ -107,6 +114,7 @@ const start = now();
 const worker = engine === 'chrome' ? new Browser() : new Reader();
 try {
   await worker.start();
+  if (reuse) assert.equal(worker.loaded.elements,7*count+9);
   let firstUs, bytes;
   for (let i=0; i<1+warmup+runs; i++) {
     const idx = i % pages.length;
@@ -116,8 +124,14 @@ try {
     if (i===0) firstUs = us(start);
     if (i>warmup) elapsedUs.push(duration);
     assert.ok(response && !response.error);
-    if (op==='links') assert.equal(response.length,count+1);
-    else assert.equal(response.items.length,2*count+2);
+    if (reuse) assert.ok(Number.isInteger(response) && response>0);
+    else if (op==='links') assert.equal(response.length,count+1);
+    else if (op==='snapshot') assert.equal(response.items.length,2*count+2);
+    else {
+      assert.equal(typeof response,'string');
+      assert.ok(response.startsWith('Birds\n') && response.endsWith('\nIndex') && !response.includes('omitted'));
+      assert.equal(response.split('Marsh & meadow.').length,count+1);
+    }
     // Validation and memory sampling are outside request timing.
     const wire = JSON.stringify(response);
     if (i===0) bytes = Buffer.byteLength(wire);
@@ -133,6 +147,7 @@ try {
   for await (const buf of createReadStream(exe)) fileHash.update(buf);
   const hash = fileHash.digest('hex');
   console.log(JSON.stringify({engine,op,count,cpu,node:process.version,executableBytes:size,
-    executableSha256:hash,htmlBytes:Buffer.byteLength(pages[0]),answerBytes:bytes,
+    executableSha256:hash,htmlBytes:Buffer.byteLength(page || pages[0]),answerBytes:bytes,
+    ...(reuse ? {loaded:{sha256:digest(page),elements:worker.loaded.elements,selectorBytes:Buffer.byteLength(pages[0])}} : {}),
     payload,answers,firstUs,elapsedUs,samples}));
 } finally { await worker.close(); }
