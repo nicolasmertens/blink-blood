@@ -14,6 +14,7 @@ node tests/protocol.mjs
 node tests/entities.mjs
 node tests/tokens.mjs "$archive"
 node tests/html.mjs
+node tests/markup.mjs
 node tests/corpus.mjs "$archive"
 node tests/dom.mjs "$archive"
 node tests/dom.mjs build/upstream --wpt

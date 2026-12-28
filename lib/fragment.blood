@@ -24,6 +24,7 @@ priv fn begin_fragment(mut t: Tree, context: str) fails { Limit } {
     }
     let name = std.text.ascii_lower_str(context[at..].clone())
     t.context = name.clone()
+    t.template_initial = ns == 0 && name == "template"
     t.standards = true
     t.frames_ok = false
     let root = if ns == SVG { svg_tag(name) } else if ns == MATH { name.clone() } else { "#fragment" }
@@ -52,6 +53,10 @@ priv fn unroot(move doc: Document) -> Document fails { Limit } {
         node.end -= 1
     }
     doc
+}
+
+priv fn table_context(t: Tree) -> bool {
+    t.context == "table" || t.context == "tr" || group(t.context)
 }
 
 priv fn fragment_table(mut t: Tree, name: str) -> bool fails { Limit } {

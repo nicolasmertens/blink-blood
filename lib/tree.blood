@@ -72,7 +72,7 @@ priv fn in_scope(t: Tree, wanted: str) -> u64 {
         if (wanted == "dd" || wanted == "dt") && n == "dl" { return 0 }
         if wanted == "p" && (n == "button" || n == "th" || n == "td") { return 0 }
         if n == "table" { return 0 }
-        if marker(n) && wanted != "table" && wanted != "tr" && !group(wanted) { return 0 }
+        if (marker(n) || n == "select") && wanted != "table" && wanted != "tr" && !group(wanted) { return 0 }
         i = parent(t.doc, i)
     }
     0
@@ -122,7 +122,8 @@ priv fn in_body(mut t: Tree, name: str) -> bool fails { Limit } {
     }
     if name == "frame" { return false }
     if name == "table" {
-        if t.context == "table" && in_scope(t, "table") == 0 && in_scope(t, "td") == 0 && in_scope(t, "th") == 0 { return false }
+        if table_context(t) && in_scope(t, "table") == 0 && in_scope(t, "td") == 0
+                && in_scope(t, "th") == 0 && in_scope(t, "caption") == 0 { return false }
         let i = t.top
         while i > t.body {
             let current = tag_name(t.doc, i)
@@ -137,17 +138,16 @@ priv fn in_body(mut t: Tree, name: str) -> bool fails { Limit } {
     if name == "rb" || name == "rtc" || name == "rt" || name == "rp" {
         close_ruby(mut t, name)
     }
+    if name == "select" && t.context == "select" { return false }
     if name == "select" && in_scope(t, "select") != 0 {
         close_named(mut t, "select")
         return false
     }
     if name == "input" && in_scope(t, "select") != 0 {
-        let top = tag_name(t.doc, t.top)
-        if top == "select" || top == "option" || top == "optgroup" { close_named(mut t, "select") }
+        close_named(mut t, "select")
     }
     if name == "hr" && in_scope(t, "select") != 0 {
-        close_named(mut t, "option")
-        close_named(mut t, "optgroup")
+        while implied_end(tag_name(t.doc, t.top)) { close_element(mut t) }
     }
     if name == "li" {
         close_named(mut t, "li")
@@ -159,8 +159,12 @@ priv fn in_body(mut t: Tree, name: str) -> bool fails { Limit } {
     } else if name == "form" && t.form != 0 {
         return false
     } else if name == "option" || name == "optgroup" {
-        if tag_name(t.doc, t.top) == "option" { close_element(mut t) }
-        if name == "optgroup" && tag_name(t.doc, t.top) == "optgroup" { close_element(mut t) }
+        if in_scope(t, "select") != 0 {
+            while implied_end(tag_name(t.doc, t.top)) {
+                if name == "option" && html_element(t.doc, t.top, "optgroup") { break }
+                close_element(mut t)
+            }
+        } else if html_element(t.doc, t.top, "option") { close_element(mut t) }
     }
     if (name != "table" || t.standards) && breaks_paragraph(name) { close_named(mut t, "p") }
     if heading(name) && heading(tag_name(t.doc, t.top)) { close_element(mut t) }
@@ -170,6 +174,7 @@ priv fn in_body(mut t: Tree, name: str) -> bool fails { Limit } {
 priv fn start_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
     let n = t.doc.attrs.len() - tag.base
     let name = tag.name
+    if t.template_initial && !head_tag(name) { t.template_initial = false }
     if !t.context.is_empty() && t.context != "html" && (name == "html" || name == "body" || name == "head") { return false }
     if tag_name(t.doc, t.top) == "colgroup" && name != "col" && name != "template" {
         close_element(mut t)
@@ -233,7 +238,8 @@ priv fn start_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
     if marker(name) { t.active.push(0) }
     if name == "form" {
         t.form = t.top
-        if table_parent(t.doc, parent(t.doc, t.top)) { close_element(mut t) }
+        if table_parent(t.doc, parent(t.doc, t.top)) || (table_context(t) && in_scope(t, "td") == 0
+                && in_scope(t, "th") == 0 && in_scope(t, "caption") == 0) { close_element(mut t) }
     } else if name == "template" {
         t.templates = 1
         close_element(mut t)
@@ -251,6 +257,7 @@ priv fn end_tag(mut t: Tree, name: str) fails { Limit } {
         }
         return
     }
+    if t.template_initial && t.top == 1 { return }
     if name == "head" && t.body == 0 {
         finish_head(mut t)?
         return

@@ -81,6 +81,7 @@ priv struct Tree {
     head: u64 = 0
     body: u64 = 0
     templates: u64 = 0
+    template_initial: bool = false
     inert: Vec<Inert> = []
     copy_selection: bool = false
     context: str = ""
