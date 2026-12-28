@@ -94,3 +94,19 @@ are omitted. The test reader extracts literal calls from css_tokenizer_test.cc
 at the same revision. As in Blink's tests, compare up to three tokens per
 case plus the dedicated long stream. Inputs with unpaired UTF-16 surrogates
 are outside the API.
+
+## Responsive images
+
+[html_srcset_parser.cc](https://chromium.googlesource.com/chromium/src/+/0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e/third_party/blink/renderer/core/html/parser/html_srcset_parser.cc)
+and html_parser_idioms.cc supply the candidate scanner, parenthesis states,
+descriptor validation, source density, object-fit geometry and selection.
+This follows the no-Document branch. There is no network or cache preference.
+The selector tracks two adjacent densities in one pass, keeping source order
+on ties. The stable feature SrcsetSelectionMatchesImageSet uses the first
+density at least as large as DPR or the highest available. The legacy switch
+exercises the former geometric-mean rule. Numeric parsing uses Blood binary64
+then binary32 rather than Chromium Decimal. Extreme values may round
+differently. A zero slot width gives infinite density, encoded as JSON null.
+The test reader extracts the default, legacy and two-dimensional cases in
+html_srcset_parser_test.cc. Width -1 is accepted as an unused sentinel on
+density-only input.

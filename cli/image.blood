@@ -1,0 +1,32 @@
+namespace reader
+
+@derive(std.Json)
+priv struct ImageRow {
+    url: str
+    width: i32
+    height: i32
+    density: Option<f64>
+    from_src: bool
+}
+
+priv fn image(req: Request) -> str {
+    let box = blink.ImageOptions {
+        width: req.width.to_f32()
+        height: req.height.to_f32()
+        fit: req.fit.clone()
+        ratio: req.ratio.to_f32()
+        dpr: req.dpr.to_f32()
+        legacy: req.legacy
+    }
+    let choice = blink.choose_image(req.src, req.input, box) catch {
+        blink.Limit { .. } => return r#"{"error":"limit"}"#
+    }
+    let density: Option<f64> = if choice.density.is_finite() { .Some(choice.density.to_f64()) } else { .None }
+    std.json.encode(ImageRow {
+        url: choice.url.clone()
+        width: choice.width
+        height: choice.height
+        density
+        from_src: choice.from_src
+    })
+}

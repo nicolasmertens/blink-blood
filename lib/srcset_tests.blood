@@ -1,0 +1,26 @@
+namespace blink
+
+test "image comma handling and descriptor recovery" {
+    let list = image_candidates(",, data:,one 1x, bad f(a,b), c 1h, d 2w 1h, e 1x 3w, f,,, g +1x", ImageOptions { width: 4.0 })?
+    assert list.len() == 3
+    assert list[0].url == "data:,one"
+    assert list[1].height == 1
+    assert list[1].density == 0.5
+    assert list[2].url == "f"
+}
+
+test "selection uses first equal candidate, ignores src if any width is valid" {
+    let box = ImageOptions { width: 500.0, dpr: 1.5 }
+    assert choose_image("base", "a 2x, b 1000w, c 1x", box)?.url == "a"
+    assert choose_image("base", "a 100w", box)?.url == "a"
+    let fallback = choose_image("base", "a 2x", ImageOptions {})?
+    assert fallback.from_src
+    assert choose_image("", "a 1x, b 2x", ImageOptions { dpr: 1.01 })?.url == "b"
+}
+
+test "height and object fit affect concrete width" {
+    let box = ImageOptions { width: 100.0, height: 100.0, fit: "cover" }
+    let img = choose_image("", "x 150w, y 400w 100h", box)?
+    assert img.url == "y"
+    assert img.density == 1.0
+}

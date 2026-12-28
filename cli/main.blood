@@ -10,6 +10,10 @@ priv struct Request {
     ranges: bool = false
     src: str = ""
     width: f64 = 1024.0
+    height: f64 = -1.0
+    ratio: f64 = 0.0
+    fit: str = "fill"
+    legacy: bool = false
     dpr: f64 = 1.0
 }
 
@@ -18,6 +22,7 @@ priv fn run(req: Request) -> str {
         "decode" => std.json.encode(blink.decode(req.input, false))
         "attribute" => std.json.encode(blink.decode(req.input, true))
         "tree" => document(req)
+        "srcset" => image(req)
         "css" => {
             let tokens = blink.css_tokens(req.input, req.ranges) catch {
                 blink.Limit { .. } => return r#"{"error":"limit"}"#

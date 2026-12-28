@@ -1,0 +1,187 @@
+// Port of html_srcset_parser.cc and html_parser_idioms.cc.
+// Copyright (C) 2010 Apple Inc. All rights reserved.
+// Copyright (C) 2013 Apple Inc. All rights reserved.
+// Copyright (C) 2013 Google Inc. All rights reserved. See licenses/Blink.txt.
+namespace blink
+
+/// A box in CSS pixels. Negative height denotes an unspecified dimension.
+/// The default ratio is width / height, with zero meaning unknown.
+pub struct ImageOptions {
+    pub width: f32 = 1024.0
+    pub dpr: f32 = 1.0
+    pub height: f32 = -1.0
+    pub fit: str = "fill"
+    pub ratio: f32 = 0.0
+    pub legacy: bool = false
+}
+
+pub struct ImageCandidate {
+    pub url: str = ""
+    pub width: i32 = -1
+    pub height: i32 = -1
+    pub density: f32 = 1.0
+    pub from_src: bool = false
+}
+
+@derive(Copy)
+priv struct Descriptors {
+    width: i32 = -1
+    height: i32 = -1
+    density: f32 = -1.0
+}
+
+priv fn positive_size(s: str, start: u64, end: u64) -> i32 {
+    let n: i64 = 0
+    for i in start..end {
+        let c = s.byte(i)
+        if !digit(c) { return -1 }
+        n = n * 10 + (c - '0').to_i64()
+        if n > 2147483647 { return -1 }
+    }
+    n.to_i32()
+}
+
+priv fn descriptor(s: str, start: u64, end: u64, mut d: Descriptors) -> bool {
+    if end <= start + 1 || d.density >= 0.0 { return false }
+    let kind = s.byte(end - 1)
+    if kind == 'w' && d.width < 0 {
+        d.width = positive_size(s, start, end - 1)
+        return d.width > 0
+    }
+    if kind == 'h' && d.height < 0 {
+        d.height = positive_size(s, start, end - 1)
+        return d.height > 0
+    }
+    if kind != 'x' || d.height >= 0 || d.width >= 0 || s.byte(start) == '+' { return false }
+    if !number_at(s, start) || number_end(s, start) != end - 1 { return false }
+    let n = std.num.parse_f64(s[start..end - 1]) catch {
+        std.Malformed {} => return false
+    }
+    if !n.is_finite() { return false }
+    d.density = if n == 0.0 { 0.0 } else { n.to_f32() }
+    d.density >= 0.0
+}
+
+// Consume through the next unparenthesized comma even if the current
+// descriptor is invalid. No token list is needed after a candidate ends.
+priv fn descriptors(s: str, mut i: u64, mut d: Descriptors) -> bool {
+    let valid = true
+    while i < s.len() {
+        i = skip_space(s, i)
+        if i == s.len() { break }
+        if s.byte(i) == ',' {
+            i += 1
+            break
+        }
+        let start = i
+        let inside = false
+        while i < s.len() {
+            let b = s.byte(i)
+            if inside {
+                if b == ')' { inside = false }
+            } else if b == '(' {
+                inside = true
+            } else if b == ',' || space(b) {
+                break
+            }
+            i += 1
+        }
+        if valid { valid = descriptor(s, start, i, mut d) }
+    }
+    valid && (d.height < 0 || d.width > 0)
+}
+
+priv fn source_width(d: Descriptors, box: ImageOptions) -> f32 {
+    let width = box.width
+    if box.height < 0.0 || (box.fit != "cover" && box.fit != "contain" && box.fit != "scale-down") {
+        return width
+    }
+    let ratio = if d.height > 0 { d.width.to_f32() / d.height.to_f32() } else { box.ratio }
+    if ratio <= 0.0 { return width }
+    let scaled = box.height * ratio
+    if box.fit == "cover" { return std.f32.max(width, scaled) }
+    std.f32.min(width, scaled)
+}
+
+priv fn image_density(d: Descriptors, box: ImageOptions) -> f32 {
+    if d.width > 0 {
+        let width = source_width(d, box)
+        if width == 0.0 { return std.f32.from_bits(0x7f800000) }
+        return d.width.to_f32() / width
+    }
+    if d.density >= 0.0 { return d.density }
+    1.0
+}
+
+/// Return valid srcset candidates in input order, including tied densities.
+/// Provide the resolved slot width, not the viewport width unless identical.
+pub fn image_candidates(s: str, box: ImageOptions) -> Vec<ImageCandidate> fails { Limit } {
+    if s.len() > 1048576 { fail Limit { kind: "srcset" } }
+    if !box.width.is_finite() || !box.dpr.is_finite() || !box.height.is_finite()
+            || !box.ratio.is_finite() || (box.width < 0.0 && box.width != -1.0) || box.dpr <= 0.0 || box.ratio < 0.0 {
+        fail Limit { kind: "box" }
+    }
+    if box.fit != "fill" && box.fit != "none" && box.fit != "cover" && box.fit != "contain"
+            && box.fit != "scale-down" { fail Limit { kind: "fit" } }
+    let result: Vec<ImageCandidate> = []
+    let i: u64 = 0
+    while i < s.len() {
+        while i < s.len() && (space(s.byte(i)) || s.byte(i) == ',') { i += 1 }
+        if i == s.len() { break }
+        let start = i
+        while i < s.len() && !space(s.byte(i)) { i += 1 }
+        let end = i
+        let d = Descriptors {}
+        if s.byte(i - 1) == ',' {
+            while end > start && s.byte(end - 1) == ',' { end -= 1 }
+        } else if !descriptors(s, mut i, mut d) {
+            continue
+        }
+        if d.width > 0 && box.width < 0.0 { fail Limit { kind: "box" } }
+        if result.len() >= 65536 { fail Limit { kind: "candidates" } }
+        result.push(ImageCandidate {
+            url: s[start..end].clone()
+            width: d.width
+            height: d.height
+            density: image_density(d, box)
+        })
+    }
+    result
+}
+
+// A stable sort followed by de-duplication and SelectionLogic only needs
+// the two densities immediately bracketing DPR. Keep the first on ties.
+priv fn pick_image(images: Vec<ImageCandidate>, box: ImageOptions) -> u64 {
+    let absent = images.len()
+    let lower = absent
+    let upper = absent
+    for i in 0..absent {
+        let d = images[i].density
+        if d >= box.dpr {
+            if upper == absent || d < images[upper].density { upper = i }
+        } else if lower == absent || d > images[lower].density {
+            lower = i
+        }
+    }
+    if upper == absent { return lower }
+    if !box.legacy || lower == absent || box.dpr <= 1.0 { return upper }
+    let mean = std.f32.sqrt(images[lower].density * images[upper].density)
+    if box.dpr < mean { return lower }
+    upper
+}
+
+/// Select like Blink with no Document, cache or resource loader. An empty
+/// URL means no usable candidate. Width descriptors suppress the src fallback.
+pub fn choose_image(src: str, srcset: str, box: ImageOptions) -> ImageCandidate fails { Limit } {
+    let images = image_candidates(srcset, box)?
+    if !src.is_empty() {
+        if src.len() > 1048576 { fail Limit { kind: "src" } }
+        let widths = for item in images {
+            if item.width > 0 { break true }
+        } else { false }
+        if !widths { images.push(ImageCandidate { url: src.clone(), from_src: true }) }
+    }
+    if images.is_empty() { return ImageCandidate {} }
+    let index = pick_image(images, box)
+    images[index].clone()
+}
