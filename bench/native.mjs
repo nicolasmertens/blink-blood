@@ -31,6 +31,17 @@ function run(engine, bytes, passes) {
   return {out:result.stdout, timing:{elapsedUs,maxRssKiB,userSeconds,sysSeconds}};
 }
 
+// A generic deep-equality failure can try to format a diff of two entire
+// outputs. Compare all bytes while keeping failure diagnostics bounded.
+function sameOutput(actual,reference,context) {
+  if (actual.equals(reference)) return;
+  let offset=0;
+  const n=Math.min(actual.length,reference.length);
+  while (offset<n && actual[offset]===reference[offset]) offset++;
+  const show=x=>x.subarray(offset,offset+12).toString('hex') || 'EOF';
+  assert.fail(context+' at byte '+offset+', Blood '+show(actual)+', C++ '+show(reference));
+}
+
 const examples = {
   prose:'In the tall reeds of the estuary, herons and egrets search for food. '
     + 'The footpath turns east towards the open water. Field notes &amp; maps. ',
@@ -45,13 +56,13 @@ for (const [label,pattern] of Object.entries(examples)) {
   // Validate both contexts separately, including permissive EOFs.
   for (const n of [1,2]) {
     const probe = Buffer.concat([bytes,Buffer.from(' &#'+ '9'.repeat(250)+'; &#X &copy')]);
-    assert.deepEqual(run('blood',probe,n).out,run('cpp',probe,n).out,label+' context '+n);
+    sameOutput(run('blood',probe,n).out,run('cpp',probe,n).out,label+' context '+n);
   }
   for (let r=0; r<(quick?1:7); r++) {
     const sides = (r+cases.length)%2 ? ['cpp','blood'] : ['blood','cpp'];
     const results = {};
     for (const side of sides) results[side] = run(side,bytes,passes);
-    assert.deepEqual(results.blood.out,results.cpp.out,label+' output mismatch');
+    sameOutput(results.blood.out,results.cpp.out,label+' output mismatch');
     const hash = digest(results.blood.out);
     row.outputSha256 ??= hash;
     assert.equal(hash,row.outputSha256);
