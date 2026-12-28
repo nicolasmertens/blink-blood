@@ -1,0 +1,216 @@
+// Port of selected insertion-mode rules in Blink html_tree_builder.cc.
+// Copyright (C) 2010 Google, Inc. All Rights Reserved.
+// Copyright (C) 2011, 2014 Apple Inc. All rights reserved.
+// See licenses/Blink.txt. Scope and deviations are in docs/UPSTREAM.md.
+namespace blink
+
+priv fn heading(tag: str) -> bool {
+    tag.len() == 2 && tag.byte(0) == 'h' && tag.byte(1) >= '1' && tag.byte(1) <= '6'
+}
+
+priv fn empty_tag(tag: str) -> bool {
+    tag == "area" || tag == "base" || tag == "basefont" || tag == "bgsound"
+        || tag == "br" || tag == "col" || tag == "embed" || tag == "hr" || tag == "img"
+        || tag == "input" || tag == "keygen" || tag == "link" || tag == "meta"
+        || tag == "param" || tag == "source" || tag == "track" || tag == "wbr"
+}
+
+priv fn head_tag(tag: str) -> bool {
+    tag == "base" || tag == "basefont" || tag == "bgsound" || tag == "link"
+        || tag == "meta" || tag == "noframes" || tag == "noscript" || tag == "script"
+        || tag == "style" || tag == "template" || tag == "title"
+}
+
+priv fn breaks_paragraph(tag: str) -> bool {
+    tag == "address" || tag == "article" || tag == "aside" || tag == "blockquote"
+        || tag == "center" || tag == "details" || tag == "dialog" || tag == "dir"
+        || tag == "div" || tag == "dl" || tag == "fieldset" || tag == "figcaption"
+        || tag == "figure" || tag == "footer" || tag == "header" || tag == "hgroup"
+        || tag == "main" || tag == "menu" || tag == "nav" || tag == "ol" || tag == "p"
+        || tag == "search" || tag == "section" || tag == "summary" || tag == "ul"
+        || tag == "pre" || tag == "listing" || tag == "form" || tag == "hr"
+        || tag == "li" || tag == "dt" || tag == "dd" || tag == "plaintext"
+        || tag == "table" || tag == "xmp" || heading(tag)
+}
+
+priv fn ensure_html(mut t: Tree) fails { Limit } {
+    if t.top == 0 { open_element(mut t, "html", 0, 0)? }
+}
+
+priv fn ensure_head(mut t: Tree) fails { Limit } {
+    if t.head != 0 { return }
+    ensure_html(mut t)?
+    open_element(mut t, "head", 0, 0)?
+    t.head = t.top
+}
+
+priv fn finish_head(mut t: Tree) fails { Limit } {
+    ensure_head(mut t)?
+    while t.top > 1 { close_element(mut t) }
+}
+
+priv fn ensure_body(mut t: Tree) fails { Limit } {
+    if t.body != 0 { return }
+    finish_head(mut t)?
+    open_element(mut t, "body", 0, 0)?
+    t.body = t.top
+}
+
+// The parent link is also the stack of open elements. Do not search through
+// nested list, button or table boundaries for implied end tags.
+priv fn in_scope(t: Tree, wanted: str) -> u64 {
+    let i = t.top
+    while i > t.body && i > 1 {
+        let n = tag_name(t.doc, i)
+        if n == wanted { return i }
+        if wanted == "li" && (n == "ul" || n == "ol") { return 0 }
+        if (wanted == "dd" || wanted == "dt") && n == "dl" { return 0 }
+        if wanted == "p" && (n == "button" || n == "th" || n == "td") { return 0 }
+        if n == "table" && wanted != "form" { return 0 }
+        i = parent(t.doc, i)
+    }
+    0
+}
+
+priv fn close_through(mut t: Tree, id: u64) {
+    if id == 0 { return }
+    while t.top >= id { close_element(mut t) }
+}
+
+priv fn close_named(mut t: Tree, name: str) {
+    let id = in_scope(t, name)
+    close_through(mut t, id)
+}
+
+priv fn group(name: str) -> bool {
+    name == "thead" || name == "tbody" || name == "tfoot"
+}
+
+// ProcessStartTagForInTable, InTableBody, InRow and InCell. Insert omitted
+// tbody, tr and colgroup elements. Non-table foster parenting is not modeled.
+priv fn table_start(mut t: Tree, name: str) -> bool fails { Limit } {
+    let table = in_scope(t, "table")
+    if table == 0 { return false }
+    if name == "caption" || name == "colgroup" || name == "col" || group(name) {
+        if name == "col" && tag_name(t.doc, t.top) == "colgroup" { return true }
+        while t.top > table { close_element(mut t) }
+        if name == "col" { open_element(mut t, "colgroup", 0, 0)? }
+        return true
+    }
+    let cell = name == "td" || name == "th"
+    while t.top > table {
+        let top = tag_name(t.doc, t.top)
+        if group(top) || (cell && top == "tr") { break }
+        close_element(mut t)
+    }
+    if t.top == table { open_element(mut t, "tbody", 0, 0)? }
+    if cell && tag_name(t.doc, t.top) != "tr" { open_element(mut t, "tr", 0, 0)? }
+    true
+}
+
+priv fn in_body(mut t: Tree, name: str) -> bool fails { Limit } {
+    if name == "tr" || name == "td" || name == "th" || group(name)
+            || name == "colgroup" || name == "col" || name == "caption" {
+        return table_start(mut t, name)?
+    }
+    if name == "li" {
+        close_named(mut t, "li")
+    } else if name == "dd" || name == "dt" {
+        close_named(mut t, "dd")
+        close_named(mut t, "dt")
+    } else if name == "a" || name == "button" {
+        close_named(mut t, name)
+    } else if name == "form" && in_scope(t, "form") != 0 {
+        return false
+    } else if name == "option" || name == "optgroup" {
+        if tag_name(t.doc, t.top) == "option" { close_element(mut t) }
+        if name == "optgroup" && tag_name(t.doc, t.top) == "optgroup" { close_element(mut t) }
+    }
+    if breaks_paragraph(name) { close_named(mut t, "p") }
+    if heading(name) && heading(tag_name(t.doc, t.top)) { close_element(mut t) }
+    true
+}
+
+priv fn start_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
+    let n = t.doc.attrs.len() - tag.base
+    let name = tag.name
+    if name == "html" {
+        if t.top != 0 { return false }
+        open_element(mut t, name, tag.base, n)?
+        return true
+    }
+    if name == "head" {
+        if t.head != 0 { return false }
+        ensure_html(mut t)?
+        open_element(mut t, name, tag.base, n)?
+        t.head = t.top
+        return true
+    }
+    if name == "body" {
+        if t.body != 0 { return false }
+        finish_head(mut t)?
+        open_element(mut t, name, tag.base, n)?
+        t.body = t.top
+        return true
+    }
+    if t.body == 0 && head_tag(name) {
+        ensure_head(mut t)?
+        if t.top == 1 {
+            t.top = t.head
+            t.depth = 2
+        }
+    } else {
+        ensure_body(mut t)?
+        if !in_body(mut t, name)? { return false }
+    }
+    if name == "script" { t.doc.scripts = true }
+    if name == "svg" || name == "math" { t.doc.foreign = true }
+    if name == "image" {
+        open_element(mut t, "img", tag.base, n)?
+        close_element(mut t)
+        return true
+    }
+    open_element(mut t, name, tag.base, n)?
+    if name == "template" {
+        t.templates = 1
+        close_element(mut t)
+    } else if empty_tag(name) || (tag.slash && (name == "svg" || name == "math")) {
+        close_element(mut t)
+    }
+    t.skip_lf = name == "pre" || name == "listing" || name == "textarea"
+    true
+}
+
+priv fn end_tag(mut t: Tree, name: str) fails { Limit } {
+    if name == "head" && t.body == 0 {
+        finish_head(mut t)?
+        return
+    }
+    if name == "body" || name == "html" {
+        ensure_body(mut t)?
+        return
+    }
+    if name == "br" {
+        ensure_body(mut t)?
+        open_element(mut t, "br", 0, 0)?
+        close_element(mut t)
+        return
+    }
+    if name == "p" && t.body != 0 && in_scope(t, "p") == 0 {
+        open_element(mut t, "p", 0, 0)?
+        close_element(mut t)
+        return
+    }
+    if heading(name) {
+        let i = t.top
+        while i > t.body && i > 1 {
+            if heading(tag_name(t.doc, i)) {
+                close_through(mut t, i)
+                return
+            }
+            i = parent(t.doc, i)
+        }
+        return
+    }
+    close_named(mut t, name)
+}

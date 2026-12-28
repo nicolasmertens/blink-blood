@@ -1,0 +1,51 @@
+namespace blink
+
+test "implied document and element links" {
+    let doc = parse("<p>A &amp; B<b>x</b>y<p>C")?
+    assert count(doc) == 6
+    assert tag_name(doc, 1) == "html"
+    assert tag_name(doc, 2) == "head"
+    assert tag_name(doc, 3) == "body"
+    assert text_content(doc, 4) == "A & Bxy"
+    assert parent(doc, 5) == 4
+    assert previous(doc, 6) == 4
+    assert next_sibling(doc, 4) == 6
+    assert next_sibling(doc, 5) == 0
+    assert text_content(doc, 3) == "A & BxyC"
+    assert text_content(doc, 99) == ""
+    assert attr(doc, 99, "no").is_none()
+}
+
+test "raw text, comments and template contents do not leak elements" {
+    let doc = parse("<!doctype html><title>A &amp; B</title><body><!--<img>--><script>1<2 && '<a>'</script><template><a>x</a></template><textarea>\n&amp;<b></textarea>")?
+    assert count(doc) == 7
+    assert has_scripts(doc)
+    assert text_content(doc, 3) == "A & B"
+    assert text_content(doc, 5) == "1<2 && '<a>'"
+    assert text_content(doc, 6) == ""
+    assert text_content(doc, 7) == "&<b>"
+}
+
+test "first attribute wins after ASCII normalization" {
+    let doc = parse("<HTML LANG=nl><BODY class='here'><A HRef='x&amp;y' href=ignored DISABLED>one\r\ntwo</a>")?
+    assert attr(doc, 1, "lang") == .Some("nl")
+    assert attr(doc, 3, "class") == .Some("here")
+    assert attr(doc, 4, "HREF") == .Some("x&y")
+    assert attr(doc, 4, "disabled") == .Some("")
+    assert attributes(doc, 4).len() == 2
+    assert text_content(doc, 4) == "one\ntwo"
+}
+
+test "implicit rows and sections" {
+    let doc = parse("<table><td>red<td>white<tr><td>blue</table>")?
+    assert tag_name(doc, 5) == "tbody"
+    assert tag_name(doc, 6) == "tr"
+    assert text_content(doc, 6) == "redwhite"
+    assert parent(doc, 9) == 5
+    assert text_content(doc, 10) == "blue"
+}
+
+test "bounded nesting" {
+    let status = try { parse("<div>".repeat(512))? }
+    assert status.is_err()
+}

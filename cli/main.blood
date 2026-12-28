@@ -16,6 +16,7 @@ priv fn run(req: Request) -> str {
     match req.op {
         "decode" => std.json.encode(blink.decode(req.input, false))
         "attribute" => std.json.encode(blink.decode(req.input, true))
+        "tree" => document(req)
         _ => r#"{"error":"operation"}"#
     }
 }

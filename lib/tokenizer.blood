@@ -1,0 +1,168 @@
+// Port of Blink HTMLTokenizer (html_tokenizer.cc). See licenses/Blink.txt.
+// Copyright (C) 2008 Apple Inc. All Rights Reserved.
+// Copyright (C) 2009 Torch Mobile, Inc. http://www.torchmobile.com/
+// Copyright (C) 2010 Google, Inc. All Rights Reserved.
+namespace blink
+
+@derive(std.Json, Eq)
+pub struct Attribute {
+    pub name: str
+    pub value: str
+}
+
+pub struct Limit { pub kind: str }
+
+priv struct Tag {
+    name: str
+    closing: bool
+    base: u64
+    slash: bool
+}
+
+priv fn replace_null(value: str) -> str from {} {
+    if value.contains("\x00") { return value.replace("\x00", "�") }
+    value.clone()
+}
+
+priv fn name_of(value: str) -> str from {} {
+    let lower = std.text.ascii_lower_str(value)
+    if lower.contains("\x00") { return lower.replace("\x00", "�") }
+    lower
+}
+
+priv fn attribute_value(s: str, a: u64, b: u64) -> str {
+    let value = s[a..b].clone()
+    if value.contains("\x00") { return decode(replace_null(value), true) }
+    if value.contains("&") { return decode(value, true) }
+    value
+}
+
+priv fn delimiter(c: u8) -> bool { c == '>' || c == '/' || space(c) }
+
+// kBeforeAttributeValue, the two quoted states, and the unquoted state.
+// In particular, '/' is ordinary data in an unquoted attribute.
+priv fn read_value(s: str, mut pos: u64) -> str {
+    pos = skip_space(s, pos)
+    if pos == s.len() { return "" }
+    let quote = s.byte(pos)
+    if quote == '"' || quote == 39 {
+        let start = pos + 1
+        let end = std.bytes.find_byte(s, start, s.len(), quote)
+        pos = if end == s.len() { end } else { end + 1 }
+        return attribute_value(s, start, end)
+    }
+    let start = pos
+    while pos < s.len() && !space(s.byte(pos)) && s.byte(pos) != '>' { pos += 1 }
+    attribute_value(s, start, pos)
+}
+
+// kTagName through kSelfClosingStartTag. The opening '<' and optional '/'
+// have been consumed. Attributes append directly to the document's arena.
+// No tag is emitted on EOF inside a name, value or self-closing marker.
+priv fn read_tag(s: str, mut pos: u64, closing: bool, mut attrs: Vec<Attribute>) -> Option<Tag> fails { Limit } {
+    let base = attrs.len()
+    let start = pos
+    while pos < s.len() && !delimiter(s.byte(pos)) { pos += 1 }
+    let name = name_of(s[start..pos].clone())
+    while pos < s.len() {
+        pos = skip_space(s, pos)
+        if pos == s.len() { break }
+        let c = s.byte(pos)
+        pos += 1
+        if c == '>' { return .Some(Tag { name: move name, closing, base, slash: false }) }
+        if c == '/' {
+            if pos < s.len() && s.byte(pos) == '>' {
+                pos += 1
+                return .Some(Tag { name: move name, closing, base, slash: true })
+            }
+            continue
+        }
+        let key_start = pos - 1
+        while pos < s.len() && !delimiter(s.byte(pos)) && s.byte(pos) != '=' { pos += 1 }
+        let key = name_of(s[key_start..pos].clone())
+        pos = skip_space(s, pos)
+        let value = ""
+        if pos < s.len() && s.byte(pos) == '=' {
+            pos += 1
+            value = read_value(s, mut pos)
+        }
+        if closing { continue }
+        let duplicate = for i in base..attrs.len() {
+            if attrs[i].name == key { break true }
+        } else { false }
+        if !duplicate {
+            if attrs.len() - base >= 256 || attrs.len() >= 524288 {
+                fail Limit { kind: "attributes" }
+            }
+            attrs.push(Attribute { name: move key, value: move value })
+        }
+    }
+    attrs.truncate(base)
+    .None
+}
+
+// The tree represents elements and text. Comments, bogus declarations,
+// processing instructions and doctypes do not add visible nodes.
+priv fn after_markup(s: str, pos: u64) -> u64 {
+    if s.matches_at(pos, "<!--") {
+        let start = pos + 4
+        if s.matches_at(start, ">") { return start + 1 }
+        if s.matches_at(start, "->") { return start + 2 }
+        let at = start
+        while at < s.len() {
+            let dash = std.bytes.find_byte(s, at, s.len(), '-')
+            if dash == s.len() { break }
+            if s.matches_at(dash, "-->") { return dash + 3 }
+            if s.matches_at(dash, "--!>") { return dash + 4 }
+            at = dash + 1
+        }
+        return s.len()
+    }
+    let end = std.bytes.find_byte(s, pos + 2, s.len(), '>')
+    if end == s.len() { end } else { end + 1 }
+}
+
+priv fn appropriate(s: str, at: u64, name: str) -> bool {
+    let end = at + name.len()
+    end < s.len() && delimiter(s.byte(end)) && std.bytes.eq_ignore_ascii_case(s, at, end, name)
+}
+
+// RCDATA and RAWTEXT only recognize the appropriate end tag. Script data
+// additionally tracks escaped and double-escaped states, still as text.
+priv fn raw_end(s: str, start: u64, name: str) -> u64 {
+    if name == "plaintext" { return s.len() }
+    let script = name == "script"
+    let escaped = false
+    let double = false
+    let at = start
+    while at < s.len() {
+        if !escaped {
+            at = std.bytes.find_byte(s, at, s.len(), '<')
+            if at == s.len() { break }
+        }
+        if s.matches_at(at, "</") && appropriate(s, at + 2, name) {
+            if !double { return at }
+            double = false
+            at += 2 + name.len()
+        } else if script && !escaped && s.matches_at(at, "<!--") {
+            escaped = true
+            at += 2
+        } else if escaped && s.matches_at(at, "-->") {
+            escaped = false
+            double = false
+            at += 3
+        } else if escaped && !double && s.byte(at) == '<' && appropriate(s, at + 1, name) {
+            double = true
+            at += 1 + name.len()
+        } else {
+            at += 1
+        }
+    }
+    s.len()
+}
+
+priv fn is_raw(name: str) -> bool {
+    name == "title" || name == "textarea" || name == "script" || name == "style"
+        || name == "xmp" || name == "iframe" || name == "noembed" || name == "noframes"
+        || name == "plaintext"
+}

@@ -1,0 +1,25 @@
+namespace blink
+
+test "quoted greater-than, duplicate attributes and unquoted slash" {
+    let attrs: Vec<Attribute> = []
+    let pos: u64 = 1
+    let tag = read_tag("<A id = 'x>y' ID=second Href=foo/>", mut pos, false, mut attrs)?
+    assert tag is .Some(_)
+    assert attrs.len() == 2
+    assert attrs[0].value == "x>y"
+    assert attrs[1].value == "foo/"
+}
+
+test "appropriate rawtext closing tag and escapes" {
+    assert raw_end("x</stylez></STyLE>", 0, "style") == 10
+    assert raw_end("<!--<script></script>--></script>", 0, "script") == 24
+    assert after_markup("<!-->yes", 0) == 5
+    assert after_markup("<!--a--!>yes", 0) == 9
+}
+
+test "EOF in tag discards its pending attributes" {
+    let attrs: Vec<Attribute> = []
+    let pos: u64 = 1
+    assert read_tag("<b class=x id='t", mut pos, false, mut attrs)? is .None
+    assert attrs.is_empty()
+}

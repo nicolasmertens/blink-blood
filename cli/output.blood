@@ -1,0 +1,42 @@
+namespace reader
+
+@derive(std.Json)
+priv struct Row {
+    id: u64
+    parent: u64
+    tag: str
+    attributes: Vec<blink.Attribute>
+    text: str
+}
+
+// A caller may ask for nested elements with overlapping textContent.
+// Bound the copies in the JSON projection separately from the index.
+priv fn rows(doc: blink.Document, ids: Vec<u64>) -> str {
+    let output: Vec<Row> = []
+    let size: u64 = 0
+    if ids.len() > 32768 { return r#"{"error":"output"}"# }
+    for id in ids {
+        let text = blink.text_content(doc, id)
+        size += text.len()
+        if size > 16777216 { return r#"{"error":"output"}"# }
+        let attrs: Vec<blink.Attribute> = []
+        for a in blink.attributes(doc, id) { attrs.push(a.clone()) }
+        output.push(Row {
+            id
+            parent: blink.parent(doc, id)
+            tag: blink.tag_name(doc, id).to_owned()
+            attributes: move attrs
+            text: text.to_owned()
+        })
+    }
+    std.json.encode(output)
+}
+
+priv fn document(req: Request) -> str {
+    let doc = blink.parse(req.input) catch {
+        blink.Limit { kind } => return r#"{"error":"limit","kind":"# .concat(std.json.encode(kind)).concat("}")
+    }
+    let ids: Vec<u64> = []
+    for id in 1..=blink.count(doc) { ids.push(id) }
+    rows(doc, ids)
+}

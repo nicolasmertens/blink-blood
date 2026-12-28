@@ -1,0 +1,101 @@
+// Combines the data and raw text paths of Blink html_tokenizer.cc with
+// selected html_tree_builder.cc rules. See licenses/Blink.txt.
+namespace blink
+
+priv fn append_data(mut t: Tree, value: str, raw: bool, references: bool) fails { Limit } {
+    if t.templates != 0 || value.is_empty() { return }
+    let from: u64 = 0
+    if t.body == 0 && !raw {
+        let first = skip_space(value, 0)
+        if t.head != 0 && first != 0 { t.doc.text.push(value[..first]) }
+        if first == value.len() { return }
+        ensure_body(mut t)?
+        from = first
+    }
+    if t.skip_lf {
+        t.skip_lf = false
+        if value.byte(from) == 10 { from += 1 }
+    }
+    let text = value[from..]
+    if text.contains("\x00") {
+        let copy = text.clone()
+        let repaired = copy.replace("\x00", if raw { "�" } else { "" })
+        if references { decode_into(repaired, false, mut t.doc.text) }
+        else { t.doc.text.push(repaired) }
+    } else if references {
+        decode_into(text, false, mut t.doc.text)
+    } else {
+        t.doc.text.push(text)
+    }
+}
+
+priv fn emit_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
+    if t.templates > 0 {
+        t.doc.attrs.truncate(tag.base)
+        if tag.name == "template" {
+            if tag.closing { t.templates -= 1 } else { t.templates += 1 }
+        }
+        return !tag.closing && is_raw(tag.name)
+    }
+    if tag.closing {
+        end_tag(mut t, tag.name)?
+        return false
+    }
+    if !start_tag(mut t, tag)? {
+        t.doc.attrs.truncate(tag.base)
+        return false
+    }
+    is_raw(tag.name)
+}
+
+// A completed input lets each state consume an entire run without suspending.
+// A less-than sign that cannot start markup is reconsumed as literal data.
+priv fn parse_normalized(s: str) -> Document fails { Limit } {
+    let t = Tree { doc: Document {
+        nodes: [Node { name: "" }]
+        attrs: []
+        text: std.text.with_capacity(s.len() / 4)
+    } }
+    let pos: u64 = 0
+    while pos < s.len() {
+        let opening = s.byte(pos) == '<' && pos + 1 < s.len()
+        if opening {
+            let c = s.byte(pos + 1)
+            if c == '!' || c == '?' || (c == '/' && pos + 2 < s.len() && !alpha(s.byte(pos + 2))) {
+                t.skip_lf = false
+                pos = after_markup(s, pos)
+                continue
+            }
+            let closing = c == '/'
+            if alpha(c) || (closing && pos + 2 < s.len()) {
+                t.skip_lf = false
+                pos += if closing { 2 } else { 1 }
+                let .Some(tag) = read_tag(s, mut pos, closing, mut t.doc.attrs)? else { break }
+                if emit_tag(mut t, tag)? {
+                    let end = raw_end(s, pos, tag.name)
+                    let references = tag.name == "textarea" || tag.name == "title"
+                    append_data(mut t, s[pos..end], true, references)?
+                    pos = end
+                }
+                continue
+            }
+        }
+        let end = std.bytes.find_byte(s, pos + 1, s.len(), '<')
+        append_data(mut t, s[pos..end], false, true)?
+        pos = end
+    }
+    ensure_body(mut t)?
+    while t.top > 0 { close_element(mut t) }
+    t.doc
+}
+
+/// Parse a complete UTF-8 HTML document with scripting off. No resources
+/// are loaded. This is a bounded static subset, not a sanitizer.
+pub fn parse(input: str) -> Document fails { Limit } {
+    if input.len() > 8388608 { fail Limit { kind: "input" } }
+    if input.contains("\r") {
+        let normalized = input.replace("\r\n", "\n").replace("\r", "\n")
+        return parse_normalized(normalized)?
+    }
+    parse_normalized(input)?
+}

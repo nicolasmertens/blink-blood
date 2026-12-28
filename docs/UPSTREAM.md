@@ -37,3 +37,24 @@ conditions for each file. Reproduce the notices in documentation or other
 materials supplied with binary distributions. For builds that include the
 Blood runtime also consult the toolchain's LICENSE, THIRD-PARTY-NOTICES.md
 and UNICODE-LICENSE.txt. No affiliation with the upstream projects is implied.
+
+## Static HTML
+
+- [html_tokenizer.cc](https://chromium.googlesource.com/chromium/src/+/0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e/third_party/blink/renderer/core/html/parser/html_tokenizer.cc)
+  contributes tag open, end tags, name and attribute states, character data,
+  escaped and double-escaped script scanning, appropriate end tags and
+  comment termination. The port skips comment and doctype nodes.
+- [html_tree_builder.cc](https://chromium.googlesource.com/chromium/src/+/0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e/third_party/blink/renderer/core/html/parser/html_tree_builder.cc)
+  contributes implied elements, scope boundaries and insertion modes for
+  common document, head, body, list, select and table structures. An element
+  index and contiguous text replace Blink's live DOM and garbage collector.
+- [html_document_parser_fastpath.cc](https://chromium.googlesource.com/chromium/src/+/0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e/third_party/blink/renderer/core/html/parser/html_document_parser_fastpath.cc)
+  was investigated for a behavior difference only. A short fragment may
+  decode an ambiguous attribute reference as text in Chromium. This port
+  uses the normal attribute rule consistently. See the pinned counterexample
+  in `tests/html.mjs`.
+
+The optional comparison reads public input fields from
+[html5lib-tests](https://github.com/html5lib/html5lib-tests/tree/9329e64694e7835d0dcff9811e22856ef6ad16f9/tree-construction).
+It does not vendor that suite or execute its scripts. The expected results
+come directly from the pinned Chromium, with scripting off.
