@@ -1,0 +1,7 @@
+Package {
+    name: "entitybench"
+    version: "0.1.0"
+    entry: "entitybench.main"
+    deps: [Dep { name: "blink", caps: [] }]
+    caps: [.Stdio, .Env]
+}

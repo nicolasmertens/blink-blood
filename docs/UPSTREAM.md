@@ -121,3 +121,23 @@ Each combinator propagates a set of element IDs in one traversal.
 Relative selectors in :has() propagate backwards. The parser rejects
 unsupported alternatives even in forgiving selector lists. It implements
 no style engine, dynamic element state or pseudo-elements.
+
+## Reproducing the source inputs
+
+[chromium.sha256](chromium.sha256) lists the exact paths and byte digests of
+the source, data and tests consulted or used by the port. Run
+`python3 tools/upstream.py --fetch --corpus build/tree.tar.gz` from the
+repository root to populate the ignored build directory. Remove `--fetch`
+to recheck offline. The verifier checks the Chromium license, the original
+block notices, both generated Blood tables, and the optional test archive.
+The SHA-256 pins check byte identity, not author identity.
+
+The C++ reference harness is test-only. `tools/native_reference.py` retains
+the original license headers and complete Blink namespaces in
+html_entity_parser.cc/h, html_entity_search.cc/h and html_entity_table.h.
+It drops includes and header guards. The adapter supplies a byte cursor,
+small vector, standard spans, UTF-16 to UTF-8 conversion and a table generated
+from the same CSV. The two original C++ functions run without the Chromium
+build system, allocator or renderer. Their behavior can be checked against
+the separate real-browser tests. The C++ files and generated include files
+are not compiled into any Blood output.

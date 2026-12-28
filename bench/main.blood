@@ -1,0 +1,28 @@
+namespace entitybench
+
+// Same input, pass count, alternating contexts, sampled byte and full final
+// output as adapter.cc. Nothing from this program is linked into reader.
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let args = std.os.args()
+    if args.len() != 1 { return 2 }
+    let passes = std.num.parse_u64(args[0]) catch {
+        std.Malformed {} => return 2
+        std.Overflow {} => return 2
+    }
+    if passes == 0 || passes > 10000 { return 2 }
+    let page = std.sys.Stdio.read_all_bytes(8388608)?.into_str()?
+    let total: u64 = 0
+    for i in 0..passes {
+        let output = blink.decode(page, i % 2 == 1)
+        total += output.len()
+        if !output.is_empty() { total += output.byte((i * 997) % output.len()).to_u64() }
+        if i + 1 == passes {
+            let line = ""
+            std.text.push_u64(mut line, total)
+            line.push("\n")
+            std.sys.Stdio.write_out(line)?
+            std.sys.Stdio.write_out(output)?
+        }
+    }
+    0
+}
