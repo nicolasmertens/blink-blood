@@ -1,0 +1,301 @@
+{
+  "cpu": "6",
+  "node": "v26.14.0",
+  "binaries": {
+    "cpp": {
+      "bytes": 59640,
+      "sha256": "0d27b39ec9e44b431949979844021ed271e43a67c25ec62cdb2c5bcc3f2f206a"
+    },
+    "blood": {
+      "bytes": 193080,
+      "sha256": "daa283f7eb57016325012af7bcd56946344e74a753bd734ef3d0b19d3ade29a8"
+    }
+  },
+  "cases": [
+    {
+      "label": "prose",
+      "bytes": 131130,
+      "sha256": "c00f9542cd18c568614cd83915be33734439a60a760cb48b9d0831cc2f9efbe1",
+      "passes": 128,
+      "cpp": [
+        {
+          "elapsedUs": 19691,
+          "maxRssKiB": 4076,
+          "userSeconds": 0.01,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 19302,
+          "maxRssKiB": 4092,
+          "userSeconds": 0.01,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 13587,
+          "maxRssKiB": 3948,
+          "userSeconds": 0.01,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 13763,
+          "maxRssKiB": 4080,
+          "userSeconds": 0.01,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 14619,
+          "maxRssKiB": 3944,
+          "userSeconds": 0,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 14890,
+          "maxRssKiB": 4076,
+          "userSeconds": 0.01,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 15109,
+          "maxRssKiB": 4080,
+          "userSeconds": 0.01,
+          "sysSeconds": 0
+        }
+      ],
+      "blood": [
+        {
+          "elapsedUs": 16409,
+          "maxRssKiB": 2048,
+          "userSeconds": 0.01,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 10927,
+          "maxRssKiB": 2048,
+          "userSeconds": 0,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 11923,
+          "maxRssKiB": 2048,
+          "userSeconds": 0,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 10798,
+          "maxRssKiB": 2048,
+          "userSeconds": 0,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 11389,
+          "maxRssKiB": 2048,
+          "userSeconds": 0,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 12724,
+          "maxRssKiB": 2048,
+          "userSeconds": 0,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 12438,
+          "maxRssKiB": 2048,
+          "userSeconds": 0,
+          "sysSeconds": 0
+        }
+      ],
+      "outputSha256": "e7632af7ee8ebdb6b8f92af4ac059e21e145c838da884b63d2ab54d8028010ff"
+    },
+    {
+      "label": "mixed",
+      "bytes": 131097,
+      "sha256": "d87095ee2873d408e96cbded09121b4cad4ea21899f8ce72416eff86844fa838",
+      "passes": 128,
+      "cpp": [
+        {
+          "elapsedUs": 185265,
+          "maxRssKiB": 3940,
+          "userSeconds": 0.18,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 191161,
+          "maxRssKiB": 3968,
+          "userSeconds": 0.18,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 189785,
+          "maxRssKiB": 3936,
+          "userSeconds": 0.18,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 181530,
+          "maxRssKiB": 4068,
+          "userSeconds": 0.17,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 187427,
+          "maxRssKiB": 4072,
+          "userSeconds": 0.18,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 180580,
+          "maxRssKiB": 4068,
+          "userSeconds": 0.17,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 183611,
+          "maxRssKiB": 3936,
+          "userSeconds": 0.18,
+          "sysSeconds": 0
+        }
+      ],
+      "blood": [
+        {
+          "elapsedUs": 122994,
+          "maxRssKiB": 2048,
+          "userSeconds": 0.12,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 136984,
+          "maxRssKiB": 1920,
+          "userSeconds": 0.12,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 136368,
+          "maxRssKiB": 2048,
+          "userSeconds": 0.13,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 132900,
+          "maxRssKiB": 2048,
+          "userSeconds": 0.12,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 135537,
+          "maxRssKiB": 2048,
+          "userSeconds": 0.13,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 126083,
+          "maxRssKiB": 2048,
+          "userSeconds": 0.12,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 134594,
+          "maxRssKiB": 2048,
+          "userSeconds": 0.13,
+          "sysSeconds": 0
+        }
+      ],
+      "outputSha256": "3f60dcbf06ad8928096f5ef29f81addcee77aff693940259991776e9a7a291e5"
+    },
+    {
+      "label": "names",
+      "bytes": 147721,
+      "sha256": "5798eb9fbae3ad590b71c1ca5774d1dbb8ead093296f069604d9276d8ea6a5c7",
+      "passes": 128,
+      "cpp": [
+        {
+          "elapsedUs": 376135,
+          "maxRssKiB": 4196,
+          "userSeconds": 0.37,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 371448,
+          "maxRssKiB": 3936,
+          "userSeconds": 0.36,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 372000,
+          "maxRssKiB": 4060,
+          "userSeconds": 0.36,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 377437,
+          "maxRssKiB": 3936,
+          "userSeconds": 0.37,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 393810,
+          "maxRssKiB": 4064,
+          "userSeconds": 0.38,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 383911,
+          "maxRssKiB": 3940,
+          "userSeconds": 0.37,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 389108,
+          "maxRssKiB": 3840,
+          "userSeconds": 0.38,
+          "sysSeconds": 0
+        }
+      ],
+      "blood": [
+        {
+          "elapsedUs": 315243,
+          "maxRssKiB": 2048,
+          "userSeconds": 0.31,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 306647,
+          "maxRssKiB": 2048,
+          "userSeconds": 0.3,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 306286,
+          "maxRssKiB": 2048,
+          "userSeconds": 0.3,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 320406,
+          "maxRssKiB": 1920,
+          "userSeconds": 0.31,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 329573,
+          "maxRssKiB": 2048,
+          "userSeconds": 0.32,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 324573,
+          "maxRssKiB": 2048,
+          "userSeconds": 0.32,
+          "sysSeconds": 0
+        },
+        {
+          "elapsedUs": 316443,
+          "maxRssKiB": 2048,
+          "userSeconds": 0.31,
+          "sysSeconds": 0
+        }
+      ],
+      "outputSha256": "f05f1bec5d1b7ee558fd6242200e0c1d3509deed6ef0dd768ddc2a3afae48e56"
+    }
+  ]
+}

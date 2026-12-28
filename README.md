@@ -10,6 +10,12 @@ library builds a static document with scripting off. It has no Chrome process,
 JavaScript runtime, network access, rendering window or C++ dependency.
 A browser is needed only for the optional comparisons.
 
+On a generated 128-article page, the regular reader returned the same
+snapshot as Chrome Headless Shell in **1.17 ms using 1.95 MiB**. Chrome
+took **7.75 ms using 195.07 MiB**. These are warm medians and sampled
+process memory on one Linux machine. The reader skips the work needed for a
+complete browser. [See the method, other page sizes and raw trials](bench/README.md).
+
 ## Try it
 
 Use [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23),
@@ -116,11 +122,21 @@ trust boundary.
 - [Paired speed, memory and size results](bench/RESULTS.md) and
   [benchmark method](bench/README.md)
 
-The application comparison asks both programs to return the same JSON for
-the same static pages. A second experiment compares one port directly with
-the original Blink C++ decoder in a small test adapter. The application
-figures include the cost of running an actual browser. They cannot establish
-that changing languages alone makes a browser faster.
+The application comparison checks identical answers on the same static
+pages. The speed-oriented executable is 777,040 bytes and the compact
+profile is 547,808 bytes. These figures exclude libraries and resources.
+The smaller profile trades some speed for less space.
+
+A separate experiment runs Blink's original C++ character-reference decoder
+in a small adapter. The Blood decoder was faster in the three measured
+workloads, but the C++ executable was smaller (59,640 versus 193,080 bytes).
+The two programs use different support libraries. Neither comparison
+isolates the effect of the programming language.
+
+The ordered DOM checks match the tested document and fragment projections.
+Known gaps include ambiguous character references in Chrome's fast path and
+three text examples using `::first-line` or `::first-letter`.
+[Read the precise test boundaries](docs/TESTING.md#known-differences-kept-in-the-tests).
 
 ## License
 
