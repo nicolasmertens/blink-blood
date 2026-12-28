@@ -168,20 +168,26 @@ priv fn relate(doc: Document, axis: u8, prior: Vec<u8>, reverse: bool) -> Vec<u8
     result
 }
 
+priv fn match_chain(doc: Document, chain: Chain, relative: bool, masks: Vec<Vec<u8>>) -> Vec<u8> {
+    let n = doc.nodes.len()
+    let hits = std.Vec.filled<u8>(n, 1)
+    hits[0] = 0
+    let size = chain.steps.len()
+    for k in 0..size {
+        let i = if relative { size - 1 - k } else { k }
+        let axis = chain.steps[i].axis
+        if !relative && axis != 0 { hits = relate(doc, axis, hits, false) }
+        filter_step(doc, chain.steps[i], masks, mut hits)
+        if relative { hits = relate(doc, axis, hits, true) }
+    }
+    hits
+}
+
 priv fn match_group(doc: Document, group: SelectorGroup, masks: Vec<Vec<u8>>) -> Vec<u8> {
     let n = doc.nodes.len()
     let combined = std.Vec.filled<u8>(n, 0)
     for chain in group.choices {
-        let hits = std.Vec.filled<u8>(n, 1)
-        hits[0] = 0
-        let size = chain.steps.len()
-        for k in 0..size {
-            let i = if group.relative { size - 1 - k } else { k }
-            let axis = chain.steps[i].axis
-            if !group.relative && axis != 0 { hits = relate(doc, axis, hits, false) }
-            filter_step(doc, chain.steps[i], masks, mut hits)
-            if group.relative { hits = relate(doc, axis, hits, true) }
-        }
+        let hits = match_chain(doc, chain, group.relative, masks)
         if group.choices.len() == 1 { return hits }
         for id in 1..n {
             if hits[id] != 0 { combined[id] = 1 }

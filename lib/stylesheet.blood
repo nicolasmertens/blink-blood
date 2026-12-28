@@ -1,0 +1,223 @@
+// Port of the rule, block and declaration loops in CSSParserImpl for a
+// static subset of author styles. Copyright 2014 The Chromium Authors.
+// See licenses/Chromium.txt.
+namespace blink
+
+// CSS strings, URLs and escapes are already tokens. Separators inside
+// component values must not terminate declarations or rule preludes.
+priv fn separator(ts: Vec<CssToken>, from: u64, end: u64, rule: bool) -> u64 {
+    let level: u64 = 0
+    for i in from..end {
+        let k = ts[i].kind
+        if level == 0 && (k == ";" || (rule && k == "{")) { return i }
+        if k == "function" || k == "(" || k == "[" || k == "{" { level += 1 }
+        else if level > 0 && (k == ")" || k == "]" || k == "}") { level -= 1 }
+    }
+    end
+}
+
+priv fn brace_end(ts: Vec<CssToken>, from: u64, end: u64) -> u64 {
+    let depth: u64 = 0
+    for i in from..end {
+        if token_at(ts, i, "{") { depth += 1 }
+        else if token_at(ts, i, "}") {
+            if depth == 0 { return i }
+            depth -= 1
+        }
+    }
+    end
+}
+
+priv fn part(ts: Vec<CssToken>, start: u64, end: u64) -> Vec<CssToken> {
+    let out: Vec<CssToken> = []
+    for i in start..end { out.push(ts[i].clone()) }
+    out
+}
+
+priv fn style_property(name: str) -> u8 {
+    if std.text.eq_ignore_ascii_case(name, "display") { return DISPLAY }
+    if std.text.eq_ignore_ascii_case(name, "visibility") { return VISIBILITY }
+    if std.text.eq_ignore_ascii_case(name, "content-visibility") { return CONTENT }
+    if std.text.eq_ignore_ascii_case(name, "all") { return 4 }
+    0
+}
+
+priv fn display_class(name: str) -> Option<u8> {
+    match name {
+        "none" => .Some(OFF)
+        "inline" => .Some(ON)
+        "contents" => .Some(ON)
+        "inline-block" => .Some(ON)
+        "inline-flex" => .Some(ON)
+        "inline-grid" => .Some(ON)
+        "inline-table" => .Some(ON)
+        "ruby" => .Some(ON)
+        "flex" => .Some(BLOCK)
+        "grid" => .Some(BLOCK)
+        "block" => .Some(BLOCK)
+        "list-item" => .Some(BLOCK)
+        "flow" => .Some(BLOCK)
+        "flow-root" => .Some(BLOCK)
+        "table" => .Some(BLOCK)
+        "table-row" => .Some(BLOCK)
+        "table-cell" => .Some(BLOCK)
+        "table-caption" => .Some(BLOCK)
+        "table-header-group" => .Some(BLOCK)
+        "table-footer-group" => .Some(BLOCK)
+        "table-row-group" => .Some(BLOCK)
+        "-webkit-box" => .Some(BLOCK)
+        "-webkit-inline-box" => .Some(ON)
+        _ => .None
+    }
+}
+
+priv fn property_value(property: u8, value: str) -> Option<u8> {
+    if value == "revert" { return .Some(AUTOMATIC) }
+    if value == "inherit" || (value == "unset" && property == VISIBILITY) { return .Some(INHERIT) }
+    if value == "initial" || value == "unset" { return .Some(ON) }
+    if property == DISPLAY { return display_class(value) }
+    if value == "visible" || (value == "auto" && property == CONTENT) { return .Some(ON) }
+    if value == "hidden" || (value == "collapse" && property == VISIBILITY) { return .Some(OFF) }
+    .None
+}
+
+priv fn declaration(ts: Vec<CssToken>, from: u64, end: u64, mut d: Declarations) -> bool {
+    if !token_at(ts, from, "ident") { return false }
+    let property = style_property(ts[from].value)
+    if property == 0 { return true }
+    let i = from + 1
+    spaces(ts, mut i)
+    if !token_at(ts, i, ":") { return false }
+    i += 1
+    spaces(ts, mut i)
+    if !token_at(ts, i, "ident") { return false }
+    let name = std.text.ascii_lower_str(ts[i].value)
+    i += 1
+    spaces(ts, mut i)
+    if property == DISPLAY && (name == "inline" || name == "block") && token_at(ts, i, "ident") {
+        if !ident_at(ts, i, "flow") && !ident_at(ts, i, "flow-root") && !ident_at(ts, i, "flex")
+                && !ident_at(ts, i, "grid") && !ident_at(ts, i, "table") { return false }
+        i += 1
+        spaces(ts, mut i)
+    }
+    let key: u64 = 1
+    if delim_at(ts, i, "!") {
+        i += 1
+        spaces(ts, mut i)
+        if !ident_at(ts, i, "important") { return false }
+        key = 2
+        i += 1
+        spaces(ts, mut i)
+    }
+    if i != end { return false }
+    let all = property == 4
+    if all && name != "initial" && name != "inherit" && name != "revert" && name != "unset" { return false }
+    if all || property == DISPLAY {
+        let .Some(value) = property_value(DISPLAY, name) else { return false }
+        add_property(mut d.display, value, key)
+    }
+    if all || property == VISIBILITY {
+        let .Some(value) = property_value(VISIBILITY, name) else { return false }
+        add_property(mut d.visibility, value, key)
+    }
+    if all || property == CONTENT {
+        let .Some(value) = property_value(CONTENT, name) else { return false }
+        add_property(mut d.content, value, key)
+    }
+    true
+}
+
+priv fn declarations(ts: Vec<CssToken>, from: u64, end: u64, mut report: StyleReport) -> Declarations {
+    let d = Declarations {}
+    let i = from
+    while i < end {
+        spaces(ts, mut i)
+        if i >= end { break }
+        let stop = separator(ts, i, end, false)
+        if stop > i && !declaration(ts, i, stop, mut d) { report.unresolved += 1 }
+        i = stop + 1
+    }
+    d
+}
+
+// Only single-level layers are assigned an order. An anonymous block
+// always allocates a new position, even across multiple style sheets.
+priv fn layer_id(mut c: Author, name: str) -> u64 fails { Limit } {
+    if !name.is_empty() {
+        if c.layers.lookup_str(name) is .Some(found) { return found }
+    }
+    if c.next >= UNLAYERED { fail Limit { kind: "layers" } }
+    let order = c.next
+    c.next += 1
+    if !name.is_empty() { c.layers.insert_str_view(name, order) }
+    order
+}
+
+priv fn layer_statement(mut c: Author, ts: Vec<CssToken>, from: u64, end: u64) fails { Limit } {
+    let i = from
+    let ids: Vec<u64> = []
+    while true {
+        spaces(ts, mut i)
+        if i >= end || !token_at(ts, i, "ident") {
+            c.report.skipped += 1
+            return
+        }
+        ids.push(i)
+        i += 1
+        spaces(ts, mut i)
+        if i == end { break }
+        if !token_at(ts, i, ",") {
+            c.report.skipped += 1
+            return
+        }
+        i += 1
+    }
+    for id in ids { layer_id(mut c, ts[id].value)? }
+}
+
+priv fn rules(doc: Document, mut c: Author, ts: Vec<CssToken>, from: u64, end: u64, v: Viewport, layer: u64, depth: u64) fails { Limit } {
+    if depth > 16 { fail Limit { kind: "style nesting" } }
+    let i = from
+    while i < end {
+        spaces(ts, mut i)
+        if i >= end { break }
+        if token_at(ts, i, "cdo") || token_at(ts, i, "cdc") || token_at(ts, i, ";") {
+            i += 1
+            continue
+        }
+        let at = token_at(ts, i, "at")
+        let name = if at { std.text.ascii_lower_str(ts[i].value) } else { "" }
+        let open = separator(ts, i, end, true)
+        if open == end || token_at(ts, open, ";") {
+            if name == "layer" && layer == UNLAYERED { layer_statement(mut c, ts, i + 1, open)? }
+            else if name == "import" { c.report.external += 1 }
+            else { c.report.skipped += 1 }
+            i = open + 1
+            continue
+        }
+        let close = brace_end(ts, open + 1, end)
+        if !at {
+            let d = declarations(ts, open + 1, close, mut c.report)
+            if open - i > 512 { c.report.skipped += 1 }
+            else { cascade_rule(doc, mut c, part(ts, i, open), d, layer)? }
+        } else if name == "media" {
+            if media_list(part(ts, i + 1, open), v) {
+                rules(doc, mut c, ts, open + 1, close, v, layer, depth + 1)?
+            }
+        } else if name == "layer" && layer == UNLAYERED {
+            let j = i + 1
+            spaces(ts, mut j)
+            let key = ""
+            if token_at(ts, j, "ident") {
+                key = ts[j].value.clone()
+                j += 1
+                spaces(ts, mut j)
+            }
+            if j == open {
+                let pos = layer_id(mut c, key)?
+                rules(doc, mut c, ts, open + 1, close, v, pos, depth + 1)?
+            } else { c.report.skipped += 1 }
+        } else { c.report.skipped += 1 }
+        i = close + 1
+    }
+}

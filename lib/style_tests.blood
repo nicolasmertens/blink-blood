@@ -1,0 +1,27 @@
+namespace blink
+
+test "style cascade separates selector lists from functional specificity" {
+    let doc = parse("<!doctype html><style>#none, p { display:none } .live { display:block } :is(#none, .keep) { visibility:hidden } p.live { visibility:visible }</style><p class=live>A<p class='live keep'>B<p>C")?
+    assert snapshot(doc)?.text == "A B C"
+    assert styled_snapshot(doc, Viewport {})?.text == "A"
+}
+
+test "layer order reverses with importance and inline rules win ties" {
+    let doc = parse("<style>@layer low, high; @layer high { #x { display:block!important } } @layer low { .ad { display:none !important } }</style><p id=x class=ad style='display:block'>A<p class=ad style='display:block!important'>B")?
+    assert styled_snapshot(doc, Viewport {})?.text == "B"
+}
+
+test "visibility admits visible descendants but display none hides subtrees" {
+    let doc = parse("<style>p{visibility:hidden}b{visibility:visible}</style><p>A<b>read</b>B</p><p style='display:none'><b>lost</b></p><details>skip<summary>info</summary><summary>skip</summary></details>")?
+    let view = styled_snapshot(doc, Viewport {})?
+    assert view.text == "read info" && view.items.len() == 1
+    assert view.items[0].name == "info"
+}
+
+test "embedded media, content hiding and unsupported input report" {
+    let doc = parse("<link rel=stylesheet href=missing><style>@media (width > 500px) { span { display: none } } :future { display:none } .later{display:var(--d)}</style><span>A</span><p style='content-visibility:hidden'>B<button>C</button></p><p hidden style='display:block'>D")?
+    let info = read_styles(doc, Viewport {})?
+    assert info.skipped == 1 && info.unresolved == 1 && info.external == 1
+    assert styled_snapshot(doc, Viewport { width: 300.0 })?.text == "A D"
+    assert styled_snapshot(doc, Viewport {})?.text == "D"
+}

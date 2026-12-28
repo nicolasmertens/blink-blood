@@ -262,6 +262,10 @@ pub fn compile_selector(s: str) -> Selector fails { SelectorError } {
     let ts = css_tokens(s, false) catch {
         Limit { .. } => fail SelectorError { kind: "length", token: 0 }
     }
+    compile_tokens(ts)?
+}
+
+priv fn compile_tokens(ts: Vec<CssToken>) -> Selector fails { SelectorError } {
     if ts.len() > 512 { fail SelectorError { kind: "tokens", token: 512 } }
     let plan = Selector { groups: [] }
     let at: u64 = 0

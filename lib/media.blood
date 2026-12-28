@@ -212,6 +212,10 @@ priv fn media_item(ts: Vec<CssToken>, from: u64, end: u64, v: Viewport) -> bool 
 pub fn media_matches(input: str, v: Viewport) -> bool fails { Limit } {
     check_view(v)?
     let ts = css_tokens(input, false)?
+    media_list(ts, v)
+}
+
+priv fn media_list(ts: Vec<CssToken>, v: Viewport) -> bool {
     let i: u64 = 0
     spaces(ts, mut i)
     if i == ts.len() { return true }

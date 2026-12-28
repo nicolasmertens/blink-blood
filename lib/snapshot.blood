@@ -186,8 +186,12 @@ priv fn metadata(doc: Document) -> Snapshot {
 /// A compact reading projection. URLs are unresolved and never fetched.
 /// Item IDs refer to the unmodified input document, including skipped nodes.
 pub fn snapshot(doc: Document) -> Snapshot fails { Limit } {
+    project_snapshot(doc, [])?
+}
+
+priv fn project_snapshot(doc: Document, styles: Vec<ReadStyle>) -> Snapshot fails { Limit } {
     let result = metadata(doc)
-    let reading = read_body(doc)?
+    let reading = read_body(doc, styles)?
     let names = name_index(doc, reading)
     let size: u64 = 0
     for id in 1..doc.nodes.len() {

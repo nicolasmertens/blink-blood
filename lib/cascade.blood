@@ -1,0 +1,117 @@
+// Port of the author-origin path in CascadePriority and CascadeMap::Add.
+// Copyright 2020 The Chromium Authors. See licenses/Chromium.txt.
+// Selector specificity is computed here from Selectors Level 4.
+namespace blink
+
+// The selector compiler bounds the whole expression to 512 tokens, so
+// adding 10-bit components cannot carry into a more significant component.
+priv fn specificity(chain: Chain, nested: Vec<u64>) -> u64 {
+    let total: u64 = 0
+    for step in chain.steps {
+        for f in step.filters {
+            if f.kind == "where" { continue }
+            if f.group > 0 { total += nested[f.group - 1] }
+            if f.kind == "is" || f.kind == "not" || f.kind == "has" { continue }
+            if f.kind == "id" { total += 1048576 }
+            else if f.kind == "tag" { total += 1 }
+            else { total += 1024 }
+        }
+    }
+    total
+}
+
+priv const UNLAYERED: u64 = 65535
+priv const INLINE: u64 = 70368744177664
+priv const IMPORTANT: u64 = 140737488355328
+
+// The original priority includes origin, tree and position. Only author
+// declarations in one tree are accepted here. Processing rules in source
+// order and replacing on equality makes source position implicit.
+priv fn cascade_priority(important: bool, inline_style: bool, layer: u64, weight: u64) -> u64 {
+    let order = if important { UNLAYERED - layer } else { layer }
+    let key = order * 1073741824 + weight
+    if inline_style { key += INLINE }
+    if important { key += IMPORTANT }
+    key
+}
+
+priv const DISPLAY: u8 = 1
+priv const VISIBILITY: u8 = 2
+priv const CONTENT: u8 = 3
+priv const AUTOMATIC: u8 = 0
+priv const OFF: u8 = 1
+priv const ON: u8 = 2
+priv const BLOCK: u8 = 3
+priv const INHERIT: u8 = 4
+
+@derive(Copy)
+priv struct Winning {
+    key: u64 = 0
+    value: u8 = AUTOMATIC
+}
+
+@derive(Copy)
+priv struct Declarations {
+    display: Winning = Winning {}
+    visibility: Winning = Winning {}
+    content: Winning = Winning {}
+}
+
+priv fn add_property(mut current: Winning, value: u8, key: u64) {
+    if key >= current.key { current = Winning { key, value } }
+}
+
+priv fn merge_property(mut current: Winning, decl: Winning, inline_style: bool, layer: u64, weight: u64) {
+    if decl.key == 0 { return }
+    add_property(mut current, decl.value, cascade_priority(decl.key == 2, inline_style, layer, weight))
+}
+
+priv fn apply_rule(mut current: Declarations, decl: Declarations, inline_style: bool, layer: u64, weight: u64) {
+    merge_property(mut current.display, decl.display, inline_style, layer, weight)
+    merge_property(mut current.visibility, decl.visibility, inline_style, layer, weight)
+    merge_property(mut current.content, decl.content, inline_style, layer, weight)
+}
+
+priv struct Author {
+    table: Vec<Declarations>
+    layers: std.Map<str, u64>
+    next: u64 = 0
+    work: u64 = 0
+    report: StyleReport = StyleReport {}
+}
+
+priv fn cascade_rule(doc: Document, mut c: Author, head: Vec<CssToken>, decl: Declarations, layer: u64) fails { Limit } {
+    if decl.display.key == 0 && decl.visibility.key == 0 && decl.content.key == 0 { return }
+    let plan = compile_tokens(head) catch {
+        SelectorError { .. } => {
+            c.report.skipped += 1
+            return
+        }
+    }
+    c.work += (head.len() + 1) * count(doc)
+    if c.work > 67108864 { fail Limit { kind: "style matches" } }
+    c.report.rules += 1
+    let masks: Vec<Vec<u8>> = []
+    let weights: Vec<u64> = []
+    let root = plan.groups.len() - 1
+    for index in 0..root {
+        let group = plan.groups[index]
+        let top: u64 = 0
+        for chain in group.choices {
+            let weight = specificity(chain, weights)
+            if weight > top { top = weight }
+        }
+        let hits = match_group(doc, group, masks)
+        masks.push(move hits)
+        weights.push(top)
+    }
+    // A selector list uses the strongest *matching* branch. A functional
+    // pseudo uses the strongest possible branch, even if it did not match.
+    for chain in plan.groups[root].choices {
+        let hits = match_chain(doc, chain, false, masks)
+        let weight = specificity(chain, weights)
+        for id in 1..hits.len() {
+            if hits[id] != 0 { apply_rule(mut c.table[id], decl, false, layer, weight) }
+        }
+    }
+}

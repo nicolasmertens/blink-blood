@@ -66,12 +66,12 @@ priv fn attr_is(doc: Document, id: u64, key: str, expected: str) -> bool {
     std.text.eq_ignore_ascii_case(v, expected)
 }
 
-priv fn excluded(doc: Document, id: u64) -> bool {
+priv fn excluded(doc: Document, id: u64, styled: bool) -> bool {
     let tag = tag_name(doc, id)
     if tag == "script" || tag == "style" || tag == "template" || tag == "iframe"
             || tag == "noembed" || tag == "noframes" || tag == "head" || tag == "title"
             || tag == "datalist" { return true }
-    attr(doc, id, "hidden").is_some() || attr_is(doc, id, "aria-hidden", "true")
+    (!styled && attr(doc, id, "hidden").is_some()) || attr_is(doc, id, "aria-hidden", "true")
         || (tag == "input" && attr_is(doc, id, "type", "hidden"))
 }
 
@@ -89,7 +89,7 @@ priv struct Reading {
 
 // Traverse text gaps between children, including the tails after children.
 // Keep offsets into the normalized tape for labels, headings and links.
-priv fn read_body(doc: Document) -> Reading fails { Limit } {
+priv fn read_body(doc: Document, styles: Vec<ReadStyle>) -> Reading fails { Limit } {
     let result = Reading { out: Words {}, spans: std.Vec.filled<Span>(doc.nodes.len(), Span {}) }
     let body = for i in 1..doc.nodes.len() {
         if html_element(doc, i, "body") { break i }
@@ -101,15 +101,17 @@ priv fn read_body(doc: Document) -> Reading fails { Limit } {
     let entering = true
     while true {
         let n = tag_name(doc, id)
+        let style = style_of(styles, id)
+        let separate = if styles.is_empty() { block(n) } else { style.block || n == "br" }
         if entering {
             let from = doc.nodes[id].first_byte.to_u64()
-            if from > at { words(mut result.out, doc.text[at..from]) }
+            if from > at && readable_gap(doc, styles, parent(doc, id)) { words(mut result.out, doc.text[at..from]) }
             at = from
-            if !excluded(doc, id) {
-                if block(n) { result.out.space = true }
+            if !style.suppressed && !excluded(doc, id, !styles.is_empty()) {
+                if separate { result.out.space = true }
                 let start = result.out.text.len().to_u32()
                 result.spans[id] = Span { start, present: true }
-                if n == "img" {
+                if n == "img" && !style.visibility_hidden && !style.content_hidden {
                     if attr(doc, id, "alt") is .Some(alt) {
                         if result.out.text.len() + alt.len() > 16777216 { fail Limit { kind: "text" } }
                         words(mut result.out, alt)
@@ -124,10 +126,11 @@ priv fn read_body(doc: Document) -> Reading fails { Limit } {
         }
         let end = doc.nodes[id].last_byte.to_u64()
         if result.spans[id].present {
-            if end > at { words(mut result.out, doc.text[at..end]) }
+            if end > at && readable_gap(doc, styles, id) { words(mut result.out, doc.text[at..end]) }
             if result.out.text.len() > 16777216 { fail Limit { kind: "text" } }
+            if style.visibility_hidden || style.content_hidden { result.spans[id].present = false }
             result.spans[id].end = result.out.text.len().to_u32()
-            if block(n) { result.out.space = true }
+            if separate { result.out.space = true }
         }
         at = end
         if id == body { break }
@@ -141,7 +144,7 @@ priv fn read_body(doc: Document) -> Reading fails { Limit } {
 /// Static, whitespace-normalized reading order. CSS, layout, ARIA computation
 /// and JavaScript are outside this projection.
 pub fn reading_text(doc: Document) -> str fails { Limit } {
-    let reading = read_body(doc)?
+    let reading = read_body(doc, [])?
     reading.out.text
 }
 

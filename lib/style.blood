@@ -1,0 +1,114 @@
+namespace blink
+
+@derive(std.Json, Copy)
+pub struct ReadStyle {
+    pub id: u64 = 0
+    pub display_none: bool = false
+    pub visibility_hidden: bool = false
+    pub content_hidden: bool = false
+    pub block: bool = false
+    pub suppressed: bool = false
+}
+
+@derive(std.Json)
+pub struct StyleReport {
+    pub rules: u64 = 0
+    pub skipped: u64 = 0
+    pub unresolved: u64 = 0
+    pub external: u64 = 0
+    pub elements: Vec<ReadStyle> = []
+}
+
+priv fn usually_hidden(doc: Document, id: u64) -> bool {
+    if attr(doc, id, "hidden").is_some() { return true }
+    let n = tag_name(doc, id)
+    n == "head" || n == "style" || n == "script" || n == "template" || n == "link"
+        || n == "meta" || n == "title" || n == "base" || n == "datalist" || n == "source"
+        || (n == "input" && attr_is(doc, id, "type", "hidden"))
+        || (n == "dialog" && attr(doc, id, "open").is_none())
+}
+
+priv fn closed_details(doc: Document, id: u64) -> bool {
+    html_element(doc, id, "details") && attr(doc, id, "open").is_none()
+}
+
+priv fn resolved_style(doc: Document, id: u64, d: Declarations, up: ReadStyle) -> ReadStyle {
+    let n = tag_name(doc, id)
+    let display = d.display.value
+    let visible = d.visibility.value
+    let content = d.content.value
+    let result = ReadStyle { id }
+    if display == AUTOMATIC {
+        result.display_none = usually_hidden(doc, id)
+        result.block = block(n) || n == "body" || n == "html"
+    } else if display == INHERIT {
+        result.display_none = up.display_none
+        result.block = up.block
+    } else {
+        result.display_none = display == OFF
+        result.block = display == BLOCK
+    }
+    result.visibility_hidden = visible == OFF || ((visible == AUTOMATIC || visible == INHERIT) && up.visibility_hidden)
+    result.content_hidden = content == OFF || (content == INHERIT && up.content_hidden)
+    result.suppressed = result.display_none || up.suppressed || up.content_hidden
+    if result.display_none { result.block = false }
+    result
+}
+
+/// Static, screen-oriented author cascade. Elements are in document order,
+/// starting at index zero for ID 1. See docs/API.md for unsupported rules
+/// and the difference between inherited visibility and subtree suppression.
+pub fn read_styles(doc: Document, v: Viewport) -> StyleReport fails { Limit } {
+    check_view(v)?
+    let c = Author {
+        table: std.Vec.filled<Declarations>(doc.nodes.len(), Declarations {})
+        layers: std.Map.new<str, u64>()
+    }
+    for id in 1..doc.nodes.len() {
+        let n = tag_name(doc, id)
+        if n == "link" && word_in(field(doc, id, "rel"), "stylesheet", true) { c.report.external += 1 }
+        if n == "style" {
+            let kind = field(doc, id, "type")
+            if (kind.is_empty() || std.text.eq_ignore_ascii_case(kind, "text/css"))
+                    && media_matches(field(doc, id, "media"), v)? {
+                let ts = css_tokens(text_content(doc, id), false)?
+                rules(doc, mut c, ts, 0, ts.len(), v, UNLAYERED, 0)?
+            }
+        }
+        if attr(doc, id, "style") is .Some(inline_style) {
+            let ts = css_tokens(inline_style, false)?
+            let d = declarations(ts, 0, ts.len(), mut c.report)
+            apply_rule(mut c.table[id], d, true, UNLAYERED, 0)
+        }
+    }
+    let seen = std.Vec.filled<u8>(doc.nodes.len(), 0)
+    for id in 1..doc.nodes.len() {
+        let p = parent(doc, id)
+        let up = if p == 0 { ReadStyle {} } else { c.report.elements[p - 1] }
+        let style = resolved_style(doc, id, c.table[id], up)
+        if p > 0 && closed_details(doc, p) {
+            if seen[p] == 0 && html_element(doc, id, "summary") { seen[p] = 1 }
+            else { style.suppressed = true }
+        }
+        c.report.elements.push(style)
+    }
+    c.report
+}
+
+priv fn style_of(styles: Vec<ReadStyle>, id: u64) -> ReadStyle {
+    if id == 0 || id > styles.len() { return ReadStyle {} }
+    styles[id - 1]
+}
+
+priv fn readable_gap(doc: Document, styles: Vec<ReadStyle>, owner: u64) -> bool {
+    if styles.is_empty() || owner == 0 { return true }
+    let style = style_of(styles, owner)
+    !style.visibility_hidden && !style.content_hidden && !closed_details(doc, owner)
+}
+
+/// Use the same metadata and item policy as snapshot, filtering out text
+/// and controls suppressed by the supported static author styles.
+pub fn styled_snapshot(doc: Document, v: Viewport) -> Snapshot fails { Limit } {
+    let report = read_styles(doc, v)?
+    project_snapshot(doc, report.elements)?
+}

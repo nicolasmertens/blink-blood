@@ -47,6 +47,8 @@ priv fn project(req: Request) -> str fails { blink.Limit } {
               else { blink.parse_fragment(req.input, req.context)? }
     if req.op == "dom" { return mixed(doc) }
     if req.op == "images" { return std.json.encode(blink.images(doc, viewport(req))?) }
+    if req.op == "styles" { return std.json.encode(blink.read_styles(doc, viewport(req))?) }
+    if req.op == "styled" { return std.json.encode(blink.styled_snapshot(doc, viewport(req))?) }
     if req.op == "snapshot" { return std.json.encode(blink.snapshot(doc)?) }
     if req.op == "text" { return std.json.encode(blink.reading_text(doc)?) }
     if req.op == "links" { return std.json.encode(blink.links(doc)?) }

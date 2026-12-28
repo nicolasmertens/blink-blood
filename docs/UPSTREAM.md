@@ -177,3 +177,16 @@ The two-dimensional extension is opt-in. The default matches the runtime
 feature declarations at this revision. Tests use literal sizes and math
 vectors from the corresponding Blink test files and fresh local object URLs
 for direct comparisons with `HTMLImageElement.currentSrc`.
+
+## Author styles for reading
+
+The static path of CSSParserImpl in `css/parser/css_parser_impl.cc` supplies
+the rule, at-rule, prelude, block and declaration loops. The author-origin
+port of `css/resolver/cascade_priority.h` and `cascade_map.cc/h` keeps the
+winning declaration per property and reverses layer order for important
+declarations. Source order is implicit in traversal. Specificity is computed
+independently from Selectors Level 4, using the strongest matching branch of
+a rule and the strongest possible branch of a functional pseudo-class.
+The visibility projection, block separators and static treatment of closed
+details are original reader policies. It does not import a browser's default
+style sheet. See [API.md](API.md) for what it can resolve.
