@@ -134,7 +134,7 @@ priv fn parse_normalized(s: str, context: str) -> Document fails { Limit } {
             if c == '!' || c == '?' || (c == '/' && pos + 2 < s.len() && !alpha(s.byte(pos + 2))) {
                 t.skip_lf = false
                 let end = after_markup(s, pos)
-                if t.top == 0 && pos + 9 < end && std.bytes.eq_ignore_ascii_case(s, pos, pos + 9, "<!doctype") {
+                if t.top == 0 && doctype_at(s, pos) {
                     t.standards = standards(s, pos, end)
                 }
                 pos = end

@@ -23,3 +23,25 @@ test "EOF in tag discards its pending attributes" {
     assert read_tag("<b class=x id='t", mut pos, false, mut attrs)? is .None
     assert attrs.is_empty()
 }
+
+test "doctype and comment states preserve identifier content" {
+    let list = html_tokens("<!doctype HTML PUBLIC 'Mixed' \"text\"><!--note--!><?q><br/>", "data", "")?
+    assert list.len() == 4
+    assert list[0].kind == "doctype" && list[0].data == "html"
+    assert list[0].public_id == .Some("Mixed")
+    assert list[0].system_id == .Some("text")
+    assert !list[0].force_quirks
+    assert list[1].data == "note" && list[2].data == "?q"
+    assert list[3].self_closing
+    assert html_tokens("<!doctype html system 'x>", "data", "")?[0].force_quirks
+}
+
+test "initial token mode controls reference expansion and appropriate end tags" {
+    let s = "A&amp;<b></XMP><span>"
+    let tokens = html_tokens(s, "rcdata", "xmp")?
+    assert tokens[0].data == "A&<b>"
+    assert tokens[1].kind == "end" && tokens[1].data == "xmp"
+    assert tokens[2].data == "span"
+    assert html_tokens(s, "plaintext", "")?[0].data == s
+    assert html_tokens(s, "rawtext", "xmp")?[0].data == "A&amp;<b>"
+}

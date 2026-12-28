@@ -131,7 +131,10 @@ priv fn appropriate(s: str, at: u64, name: str) -> bool {
 // additionally tracks escaped and double-escaped states, still as text.
 priv fn raw_end(s: str, start: u64, name: str) -> u64 {
     if name == "plaintext" { return s.len() }
-    let script = name == "script"
+    raw_limit(s, start, name, name == "script")
+}
+
+priv fn raw_limit(s: str, start: u64, name: str, script: bool) -> u64 {
     let escaped = false
     let double = false
     let at = start

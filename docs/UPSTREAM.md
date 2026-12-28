@@ -152,3 +152,14 @@ state from a live document. The optional DOM comparison uses detached
 elements in a standards-mode document, matching its ordered text runs,
 element namespaces and attributes. Contiguous text is coalesced even across
 ignored comments. Template content is separate from document children.
+
+## Token output
+
+The standalone tokenizer shares tag, reference and raw text scanning with
+the document parser. It also exposes comments and doctype identifiers,
+including absent versus empty IDs and the force-quirks flag. Its initial
+state is explicit. Without the tree builder it never changes to a raw mode
+just because it saw a start tag. The html5lib-tests tokenizer comparison
+checks emitted tokens for all six initial states in the public archive,
+excluding XML-only tests, UTF-16 lone surrogates, source locations and
+parse-error diagnostics. Expected tokens come from the pinned suite itself.

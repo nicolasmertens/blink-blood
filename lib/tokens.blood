@@ -1,0 +1,173 @@
+// Port of comment, bogus markup, DOCTYPE and character states in
+// Blink html_tokenizer.cc. See licenses/Blink.txt.
+// Copyright (C) 2008 Apple Inc. All Rights Reserved.
+// Copyright (C) 2009 Torch Mobile, Inc. http://www.torchmobile.com/
+// Copyright (C) 2010 Google, Inc. All Rights Reserved.
+namespace blink
+
+/// Token data is the element name, doctype name, comment or text. Only
+/// doctypes have identifiers. Consecutive characters are returned together.
+@derive(std.Json)
+pub struct HtmlToken {
+    pub kind: str
+    pub data: str = ""
+    pub attributes: Vec<Attribute> = []
+    pub self_closing: bool = false
+    pub public_id: Option<str> = .None
+    pub system_id: Option<str> = .None
+    pub force_quirks: bool = false
+}
+
+priv fn doctype_at(s: str, i: u64) -> bool {
+    i + 9 <= s.len() && std.bytes.eq_ignore_ascii_case(s, i, i + 9, "<!doctype")
+}
+
+priv fn id_literal(s: str, mut i: u64, limit: u64, mut quirks: bool) -> Option<str> {
+    if i == limit || (s.byte(i) != 34 && s.byte(i) != 39) {
+        quirks = true
+        return .None
+    }
+    let start = i + 1
+    let close = std.bytes.find_byte(s, start, limit, s.byte(i))
+    let value = replace_null(s[start..close].clone())
+    if close == limit {
+        quirks = true
+        i = close
+    } else {
+        i = skip_space(s, close + 1)
+    }
+    .Some(move value)
+}
+
+// The first '>' ends even a quoted identifier. EOF inside the name or
+// identifier forces quirks. Junk following a *closed* system ID is discarded.
+priv fn doctype_token(s: str, at: u64, end: u64) -> HtmlToken {
+    let closed = end > at && s.byte(end - 1) == '>'
+    let limit = if closed { end - 1 } else { end }
+    let token = HtmlToken { kind: "doctype", force_quirks: !closed }
+    let start = skip_space(s, at + 9)
+    if start >= limit {
+        token.force_quirks = true
+        return token
+    }
+    let i = start
+    while i < limit && !space(s.byte(i)) { i += 1 }
+    token.data = name_of(s[start..i].clone())
+    i = skip_space(s, i)
+    if i == limit { return token }
+    let public_id = i + 6 <= limit && std.bytes.eq_ignore_ascii_case(s, i, i + 6, "public")
+    if !public_id && (i + 6 > limit || !std.bytes.eq_ignore_ascii_case(s, i, i + 6, "system")) {
+        token.force_quirks = true
+        return token
+    }
+    i = skip_space(s, i + 6)
+    let incomplete = false
+    if public_id {
+        token.public_id = id_literal(s, mut i, limit, mut incomplete)
+        if incomplete || i >= limit {
+            token.force_quirks = token.force_quirks || incomplete
+            return token
+        }
+    }
+    token.system_id = id_literal(s, mut i, limit, mut incomplete)
+    token.force_quirks = incomplete || (!closed && i == limit)
+    token
+}
+
+priv fn comment(s: str, at: u64, end: u64) -> str {
+    if !s.matches_at(at, "<!--") {
+        let start = if s.byte(at + 1) == '?' { at + 1 } else { at + 2 }
+        let limit = if s.byte(end - 1) == '>' { end - 1 } else { end }
+        return replace_null(s[start..limit].clone())
+    }
+    let start = at + 4
+    if s.matches_at(start, ">") || s.matches_at(start, "->") { return "" }
+    let stop = end
+    if stop >= start + 3 && s.matches_at(stop - 3, "-->") { stop -= 3 }
+    else if stop >= start + 4 && s.matches_at(stop - 4, "--!>") { stop -= 4 }
+    else if stop >= start + 3 && s.matches_at(stop - 3, "--!") { stop -= 3 }
+    else if stop >= start + 2 && s.matches_at(stop - 2, "--") { stop -= 2 }
+    else if stop > start && s.byte(stop - 1) == '-' { stop -= 1 }
+    replace_null(s[start..stop].clone())
+}
+
+priv fn token_push(mut out: Vec<HtmlToken>, move item: HtmlToken) fails { Limit } {
+    if out.len() >= 65536 { fail Limit { kind: "tokens" } }
+    out.push(move item)
+}
+
+priv fn characters(mut out: Vec<HtmlToken>, value: str, references: bool) fails { Limit } {
+    if value.is_empty() { return }
+    let at = out.len()
+    if at == 0 || out[at - 1].kind != "text" {
+        token_push(mut out, HtmlToken { kind: "text" })?
+    }
+    let last = out.len() - 1
+    if references { decode_into(value, false, mut out[last].data) }
+    else { out[last].data.push(value) }
+}
+
+priv fn token_stream(s: str, state: str, last: str) -> Vec<HtmlToken> fails { Limit } {
+    let out: Vec<HtmlToken> = []
+    let i: u64 = 0
+    if state == "cdata" {
+        let end = std.bytes.find(s, 0, s.len(), "]]>")
+        characters(mut out, s[..end], false)?
+        i = if end == s.len() { end } else { end + 3 }
+    } else if state != "data" {
+        if state != "rcdata" && state != "rawtext" && state != "script" && state != "plaintext" {
+            fail Limit { kind: "state" }
+        }
+        let key = std.text.ascii_lower_str(last)
+        let end = if state == "plaintext" || key.is_empty() { s.len() }
+                  else { raw_limit(s, 0, key, state == "script") }
+        characters(mut out, replace_null(s[..end].clone()), state == "rcdata")?
+        i = end
+    }
+    while i < s.len() {
+        if s.byte(i) == '<' && i + 1 < s.len() {
+            let b = s.byte(i + 1)
+            let closing = b == '/'
+            if closing && peek(s, i + 2) == '>' {
+                i += 3
+                continue
+            }
+            if b == '!' || b == '?' || (closing && i + 2 < s.len() && !alpha(s.byte(i + 2))) {
+                let end = after_markup(s, i)
+                if doctype_at(s, i) { token_push(mut out, doctype_token(s, i, end))? }
+                else { token_push(mut out, HtmlToken { kind: "comment", data: comment(s, i, end) })? }
+                i = end
+                continue
+            }
+            if alpha(b) || (closing && i + 2 < s.len()) {
+                i += if closing { 2 } else { 1 }
+                let attrs: Vec<Attribute> = []
+                let .Some(tag) = read_tag(s, mut i, closing, mut attrs)? else { break }
+                let kind = if closing { "end" } else { "start" }
+                token_push(mut out, HtmlToken {
+                    kind
+                    data: tag.name.clone()
+                    self_closing: !closing && tag.slash
+                    attributes: move attrs
+                })?
+                continue
+            }
+        }
+        let end = std.bytes.find_byte(s, i + 1, s.len(), '<')
+        characters(mut out, s[i..end], true)?
+        i = end
+    }
+    out
+}
+
+/// Run the tokenizer in isolation. The tree builder normally selects
+/// the state. Accepted initial states are data, rcdata, rawtext, script,
+/// plaintext and cdata. Supply the previous start tag for matching end tags.
+pub fn html_tokens(input: str, state: str, last: str) -> Vec<HtmlToken> fails { Limit } {
+    if input.len() > 1048576 || last.len() > 256 { fail Limit { kind: "input" } }
+    if input.contains("\r") {
+        let clean = input.replace("\r\n", "\n").replace("\r", "\n")
+        return token_stream(clean, state, last)?
+    }
+    token_stream(input, state, last)?
+}

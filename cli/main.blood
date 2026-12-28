@@ -8,6 +8,8 @@ priv struct Request {
     input: str
     selector: str = ""
     context: str = ""
+    state: str = "data"
+    last: str = ""
     ranges: bool = false
     src: str = ""
     width: f64 = 1024.0
@@ -30,6 +32,12 @@ priv fn run(req: Request) -> str {
         "query" => document(req)
         "ids" => document(req)
         "srcset" => image(req)
+        "tokens" => {
+            let tokens = blink.html_tokens(req.input, req.state, req.last) catch {
+                blink.Limit { .. } => return r#"{"error":"limit"}"#
+            }
+            std.json.encode(tokens)
+        }
         "css" => {
             let tokens = blink.css_tokens(req.input, req.ranges) catch {
                 blink.Limit { .. } => return r#"{"error":"limit"}"#
@@ -76,7 +84,7 @@ priv fn batch() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malfo
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        std.sys.Stdio.write_out("reader [snapshot|text|links|tree|dom|decode|attribute|css|srcset] < input\nreader query|ids SELECTOR < page.html\nreader batch < requests.jsonl\n")?
+        std.sys.Stdio.write_out("reader [snapshot|text|links|tree|dom|tokens|decode|attribute|css|srcset] < input\nreader query|ids SELECTOR < page.html\nreader batch < requests.jsonl\n")?
         return 0
     }
     if args.len() == 1 && args[0] == "--version" {

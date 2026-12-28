@@ -5,36 +5,11 @@ namespace blink
 
 // Only the quirks / non-quirks distinction affects these tree rules.
 // Limited quirks and standards mode have the same behavior here.
-priv fn quoted_id(s: str, mut pos: u64) -> Option<str> {
-    pos = skip_space(s, pos)
-    if pos == s.len() || (s.byte(pos) != 34 && s.byte(pos) != 39) { return .None }
-    let start = pos + 1
-    let end = std.bytes.find_byte(s, start, s.len(), s.byte(pos))
-    if end == s.len() { return .None }
-    pos = skip_space(s, end + 1)
-    .Some(s[start..end].clone())
-}
-
 priv fn standards(s: str, start: u64, end: u64) -> bool {
-    if end <= start + 10 || s.byte(end - 1) != '>' { return false }
-    let at = skip_space(s, start + 9)
-    if at + 4 >= end || !std.bytes.eq_ignore_ascii_case(s, at, at + 4, "html") { return false }
-    if at + 5 == end { return true }
-    if !space(s.byte(at + 4)) { return false }
-    let rest = s[skip_space(s, at + 4)..end - 1].clone()
-    if rest.is_empty() { return true }
-    let tail = std.text.ascii_lower_str(rest)
-    let pos: u64 = 6
-    let public_id = ""
-    if tail.starts_with("public") {
-        let .Some(value) = quoted_id(tail, mut pos) else { return false }
-        public_id = move value
-    } else if !tail.starts_with("system") { return false }
-    let system_id = ""
-    if pos < tail.len() || tail.starts_with("system") {
-        let .Some(value) = quoted_id(tail, mut pos) else { return false }
-        system_id = move value
-    }
+    let token = doctype_token(s, start, end)
+    if token.force_quirks || token.data != "html" { return false }
+    let public_id = std.text.ascii_lower_str(token.public_id ?? "")
+    let system_id = std.text.ascii_lower_str(token.system_id ?? "")
     if system_id == "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd" { return false }
     if public_id == "html" || public_id == "-/w3c/dtd html 4.0 transitional/en"
         || public_id == "-//w3o//dtd w3 html strict 3.0//en//" { return false }
