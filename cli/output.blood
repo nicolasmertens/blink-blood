@@ -17,10 +17,14 @@ priv fn rows(doc: blink.Document, ids: Vec<u64>) -> str {
     if ids.len() > 32768 { return r#"{"error":"output"}"# }
     for id in ids {
         let text = blink.text_content(doc, id)
-        size += text.len()
+        size += text.len() + blink.tag_name(doc, id).len()
         if size > 16777216 { return r#"{"error":"output"}"# }
         let attrs: Vec<blink.Attribute> = []
-        for a in blink.attributes(doc, id) { attrs.push(a.clone()) }
+        for a in blink.attributes(doc, id) {
+            size += a.name.len() + a.value.len() + 32
+            if size > 16777216 { return r#"{"error":"output"}"# }
+            attrs.push(a.clone())
+        }
         output.push(Row {
             id
             parent: blink.parent(doc, id)

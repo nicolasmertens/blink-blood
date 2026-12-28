@@ -1,0 +1,100 @@
+// Port of the quirks-mode tests from Blink html_construction_site.cc.
+// Copyright (C) 2010 Google, Inc. All Rights Reserved.
+// Copyright (C) 2011 Apple Inc. All rights reserved. See licenses/Blink.txt.
+namespace blink
+
+// Only the quirks / non-quirks distinction affects these tree rules.
+// Limited quirks and standards mode have the same behavior here.
+priv fn quoted_id(s: str, mut pos: u64) -> Option<str> {
+    pos = skip_space(s, pos)
+    if pos == s.len() || (s.byte(pos) != 34 && s.byte(pos) != 39) { return .None }
+    let start = pos + 1
+    let end = std.bytes.find_byte(s, start, s.len(), s.byte(pos))
+    if end == s.len() { return .None }
+    pos = skip_space(s, end + 1)
+    .Some(s[start..end].clone())
+}
+
+priv fn standards(s: str, start: u64, end: u64) -> bool {
+    if end <= start + 10 || s.byte(end - 1) != '>' { return false }
+    let at = skip_space(s, start + 9)
+    if at + 4 >= end || !std.bytes.eq_ignore_ascii_case(s, at, at + 4, "html") { return false }
+    if at + 5 == end { return true }
+    if !space(s.byte(at + 4)) { return false }
+    let rest = s[skip_space(s, at + 4)..end - 1].clone()
+    if rest.is_empty() { return true }
+    let tail = std.text.ascii_lower_str(rest)
+    let pos: u64 = 6
+    let public_id = ""
+    if tail.starts_with("public") {
+        let .Some(value) = quoted_id(tail, mut pos) else { return false }
+        public_id = move value
+    } else if !tail.starts_with("system") { return false }
+    let system_id = ""
+    if pos < tail.len() || tail.starts_with("system") {
+        let .Some(value) = quoted_id(tail, mut pos) else { return false }
+        system_id = move value
+    }
+    if system_id == "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd" { return false }
+    if public_id == "html" || public_id == "-/w3c/dtd html 4.0 transitional/en"
+        || public_id == "-//w3o//dtd w3 html strict 3.0//en//" { return false }
+    if system_id.is_empty() && (public_id.starts_with("-//w3c//dtd html 4.01 frameset//")
+        || public_id.starts_with("-//w3c//dtd html 4.01 transitional//")) { return false }
+    !legacy_public_id(public_id)
+}
+
+priv fn legacy_public_id(id: str) -> bool {
+    id.starts_with("+//silmaril//dtd html pro v0r11 19970101//")
+        || id.starts_with("-//advasoft ltd//dtd html 3.0 aswedit + extensions//")
+        || id.starts_with("-//as//dtd html 3.0 aswedit + extensions//")
+        || id.starts_with("-//ietf//dtd html 2.0 level 1//")
+        || id.starts_with("-//ietf//dtd html 2.0 level 2//")
+        || id.starts_with("-//ietf//dtd html 2.0 strict level 1//")
+        || id.starts_with("-//ietf//dtd html 2.0 strict level 2//")
+        || id.starts_with("-//ietf//dtd html 2.0 strict//")
+        || id.starts_with("-//ietf//dtd html 2.0//")
+        || id.starts_with("-//ietf//dtd html 2.1e//")
+        || id.starts_with("-//ietf//dtd html 3.0//")
+        || id.starts_with("-//ietf//dtd html 3.2 final//")
+        || id.starts_with("-//ietf//dtd html 3.2//")
+        || id.starts_with("-//ietf//dtd html 3//")
+        || id.starts_with("-//ietf//dtd html level 0//")
+        || id.starts_with("-//ietf//dtd html level 1//")
+        || id.starts_with("-//ietf//dtd html level 2//")
+        || id.starts_with("-//ietf//dtd html level 3//")
+        || id.starts_with("-//ietf//dtd html strict level 0//")
+        || id.starts_with("-//ietf//dtd html strict level 1//")
+        || id.starts_with("-//ietf//dtd html strict level 2//")
+        || id.starts_with("-//ietf//dtd html strict level 3//")
+        || id.starts_with("-//ietf//dtd html strict//")
+        || id.starts_with("-//ietf//dtd html//")
+        || id.starts_with("-//metrius//dtd metrius presentational//")
+        || id.starts_with("-//microsoft//dtd internet explorer 2.0 html strict//")
+        || id.starts_with("-//microsoft//dtd internet explorer 2.0 html//")
+        || id.starts_with("-//microsoft//dtd internet explorer 2.0 tables//")
+        || id.starts_with("-//microsoft//dtd internet explorer 3.0 html strict//")
+        || id.starts_with("-//microsoft//dtd internet explorer 3.0 html//")
+        || id.starts_with("-//microsoft//dtd internet explorer 3.0 tables//")
+        || id.starts_with("-//netscape comm. corp.//dtd html//")
+        || id.starts_with("-//netscape comm. corp.//dtd strict html//")
+        || id.starts_with("-//o'reilly and associates//dtd html 2.0//")
+        || id.starts_with("-//o'reilly and associates//dtd html extended 1.0//")
+        || id.starts_with("-//o'reilly and associates//dtd html extended relaxed 1.0//")
+        || id.starts_with("-//spyglass//dtd html 2.0 extended//")
+        || id.starts_with("-//sq//dtd html 2.0 hotmetal + extensions//")
+        || id.starts_with("-//sun microsystems corp.//dtd hotjava html//")
+        || id.starts_with("-//sun microsystems corp.//dtd hotjava strict html//")
+        || id.starts_with("-//w3c//dtd html 3 1995-03-24//")
+        || id.starts_with("-//w3c//dtd html 3.2 draft//")
+        || id.starts_with("-//w3c//dtd html 3.2 final//")
+        || id.starts_with("-//w3c//dtd html 3.2//")
+        || id.starts_with("-//w3c//dtd html 3.2s draft//")
+        || id.starts_with("-//w3c//dtd html 4.0 frameset//")
+        || id.starts_with("-//w3c//dtd html 4.0 transitional//")
+        || id.starts_with("-//w3c//dtd html experimental 19960712//")
+        || id.starts_with("-//w3c//dtd html experimental 970421//")
+        || id.starts_with("-//w3c//dtd w3 html//")
+        || id.starts_with("-//w3o//dtd w3 html 3.0//")
+        || id.starts_with("-//webtechs//dtd mozilla html 2.0//")
+        || id.starts_with("-//webtechs//dtd mozilla html//")
+}

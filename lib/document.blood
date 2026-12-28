@@ -21,6 +21,7 @@ pub struct Document {
     priv text: str
     priv foreign: bool = false
     priv scripts: bool = false
+    priv standards: bool = false
 }
 
 /// Element IDs start at 1. Zero is the absent parent or sibling.
@@ -79,16 +80,24 @@ priv struct Tree {
     head: u64 = 0
     body: u64 = 0
     templates: u64 = 0
+    inert: Vec<Inert> = []
+    copy_selection: bool = false
+    tag_bytes: u64 = 0
     skip_lf: bool = false
     frames: bool = false
     frames_ok: bool = true
     standards: bool = false
+    branches: Vec<Branch> = []
+    form: u64 = 0
+    active: Vec<u64> = []
 }
 
-priv fn open_element(mut t: Tree, name: str, base: u64, n: u64) fails { Limit } {
+priv fn append_element(mut t: Tree, name: str, base: u64, n: u64) fails { Limit } {
     let id = t.doc.nodes.len()
     if id > 262144 { fail Limit { kind: "elements" } }
     if t.depth >= 512 { fail Limit { kind: "depth" } }
+    t.tag_bytes += name.len()
+    if t.tag_bytes > 16777216 { fail Limit { kind: "names" } }
     let prior = t.doc.nodes[t.top].last
     t.doc.nodes[t.top].last = id.to_u32()
     t.doc.nodes.push(Node {
@@ -105,6 +114,9 @@ priv fn open_element(mut t: Tree, name: str, base: u64, n: u64) fails { Limit } 
 
 priv fn close_element(mut t: Tree) {
     let id = t.top
+    if !t.active.is_empty() && t.doc.nodes[id].ns == 0 && marker(tag_name(t.doc, id)) {
+        clear_marker(mut t)
+    }
     let end = t.doc.nodes.len().to_u32()
     t.doc.nodes[id].end = end
     t.doc.nodes[id].last_byte = t.doc.text.len().to_u32()

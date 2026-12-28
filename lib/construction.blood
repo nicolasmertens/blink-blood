@@ -1,0 +1,167 @@
+// Port of the foster placement and reparenting operations in
+// Blink html_construction_site.cc and html_stack_item.h.
+// Copyright (C) 2010 Google, Inc. All Rights Reserved.
+// Copyright (C) 2011 Apple Inc. All rights reserved.
+// Copyright (C) 2012 Company 100, Inc. All rights reserved. See licenses/Blink.txt.
+namespace blink
+
+// Most markup builds directly in document order. Only create mutable child
+// lists if a token must move. ID zero encodes a text interval. Once activated,
+// Node.parent tracks the open stack and Branch.owner the actual DOM parent.
+@derive(Copy)
+priv struct Piece {
+    id: u64 = 0
+    start: u32 = 0
+    end: u32 = 0
+}
+
+priv struct Branch {
+    owner: u64 = 0
+    source: u64 = 0
+    children: Vec<Piece> = []
+}
+
+priv fn text_piece(mut branch: Branch, start: u32, end: u32) {
+    if start < end { branch.children.push(Piece { start, end }) }
+}
+
+priv fn activate(mut t: Tree) {
+    if !t.branches.is_empty() { return }
+    let len = t.doc.nodes.len()
+    let bytes = t.doc.text.len().to_u32()
+    t.branches.reserve(len)
+    t.branches.push(Branch { children: [Piece { id: 1 }] })
+    for id in 1..len {
+        let branch = Branch { owner: parent(t.doc, id) }
+        let cursor = t.doc.nodes[id].first_byte
+        let last = t.doc.nodes[id].end.to_u64()
+        let stop = if last == 0 { len } else { last }
+        let child = id + 1
+        while child < stop {
+            text_piece(mut branch, cursor, t.doc.nodes[child].first_byte)
+            branch.children.push(Piece { id: child })
+            let after = t.doc.nodes[child].end.to_u64()
+            if after == 0 {
+                cursor = bytes
+                break
+            }
+            cursor = t.doc.nodes[child].last_byte
+            child = after
+        }
+        text_piece(mut branch, cursor, if last == 0 { bytes } else { t.doc.nodes[id].last_byte })
+        t.branches.push(move branch)
+    }
+}
+
+priv fn table_parent(doc: Document, id: u64) -> bool {
+    if doc.nodes[id].ns != 0 { return false }
+    let name = tag_name(doc, id)
+    name == "table" || name == "tr" || group(name)
+}
+
+priv fn permitted_child(t: Tree, name: str, base: u64) -> bool {
+    if name == "td" || name == "th" || name == "tr" || group(name) || name == "colgroup"
+        || name == "caption" || name == "script" || name == "style" || name == "template"
+        || name == "form" { return true }
+    name == "input" && !blocks_frameset(t, name, base)
+}
+
+// In a table context, attach misplaced content immediately before the
+// nearest open table, without moving that table on the parser's stack.
+priv fn place(mut t: Tree, owner: u64, piece: Piece, foster: bool) fails { Limit } {
+    if foster {
+        let table = in_scope(t, "table")
+        if table != 0 {
+            let outer = t.branches[table].owner
+            let i = t.branches[outer].children.len()
+            while i > 0 {
+                i -= 1
+                if t.branches[outer].children[i].id == table {
+                    t.branches[outer].children.insert_copy(i, piece) catch {
+                        NotFound {} => fail Limit { kind: "placement" }
+                    }
+                    if piece.id != 0 { t.branches[piece.id].owner = outer }
+                    return
+                }
+            }
+        }
+    }
+    t.branches[owner].children.push(piece)
+    if piece.id != 0 { t.branches[piece.id].owner = owner }
+}
+
+priv fn open_element(mut t: Tree, name: str, base: u64, n: u64) fails { Limit } {
+    let owner = t.top
+    let foster = table_parent(t.doc, owner) && !permitted_child(t, name, base)
+    if foster { activate(mut t) }
+    append_element(mut t, name, base, n)?
+    if !t.branches.is_empty() {
+        let id = t.top
+        t.branches.push(Branch {})
+        place(mut t, owner, Piece { id }, foster)?
+    }
+}
+
+@derive(Copy)
+priv struct Cursor {
+    id: u64
+    next: u64 = 0
+}
+
+// Finish reordering with an iterative preorder walk. Share attribute ranges
+// when reconstructing formatting elements. The final index needs no graph.
+priv fn flatten(move t: Tree) -> Document fails { Limit } {
+    if t.branches.is_empty() { return t.doc }
+    let stack: Vec<Cursor> = [Cursor { id: 0 }]
+    let out = Tree { doc: Document {
+        nodes: [Node { name: "" }]
+        attrs: []
+        text: std.text.with_capacity(t.doc.text.len())
+        scripts: t.doc.scripts
+        foreign: t.doc.foreign
+        standards: t.doc.standards
+    } }
+    while !stack.is_empty() {
+        let index = stack.len() - 1
+        let id = stack[index].id
+        let next = stack[index].next
+        let source = t.branches[id].source
+        let branch = if source == 0 { id } else { source }
+        if next == t.branches[branch].children.len() {
+            if id != 0 { close_element(mut out) }
+            stack.truncate(index)
+            continue
+        }
+        stack[index].next += 1
+        let p = t.branches[branch].children[next]
+        if p.id == 0 {
+            if out.doc.text.len() + (p.end - p.start).to_u64() > 16777216 { fail Limit { kind: "text" } }
+            out.doc.text.push(t.doc.text[p.start.to_u64()..p.end.to_u64()])
+        } else {
+            let node = t.doc.nodes[p.id]
+            append_element(mut out, node.name, node.base.to_u64(), node.count.to_u64())?
+            out.doc.nodes[out.top].ns = node.ns
+            stack.push(Cursor { id: p.id })
+        }
+    }
+    out.doc.attrs = move t.doc.attrs
+    out.doc
+}
+
+// A form end tag and a second anchor can remove a non-current element
+// from the stack without detaching its descendants from their DOM parent.
+priv fn unstack(mut t: Tree, id: u64) {
+    if id == 0 || t.doc.nodes[id].end != 0 { return }
+    if t.top == id {
+        close_element(mut t)
+        return
+    }
+    let i = t.top
+    while i != 0 && parent(t.doc, i) != id { i = parent(t.doc, i) }
+    if i == 0 { return }
+    activate(mut t)
+    let up = t.doc.nodes[id].parent
+    t.doc.nodes[i].parent = up
+    t.doc.nodes[id].end = 1
+    t.depth -= 1
+}

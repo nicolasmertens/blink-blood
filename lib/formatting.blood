@@ -1,0 +1,271 @@
+// Port of Blink HTMLFormattingElementList, ReconstructTheActiveFormattingElements
+// and HTMLTreeBuilder::CallTheAdoptionAgency. See licenses/Blink.txt.
+// Copyright (C) 2010 Google, Inc. All Rights Reserved.
+// Copyright (C) 2011, 2014 Apple Inc. All rights reserved.
+// Copyright (C) 2012 Company 100, Inc. All rights reserved.
+namespace blink
+
+priv fn formatting(n: str) -> bool {
+    n == "a" || n == "b" || n == "big" || n == "code" || n == "em" || n == "font"
+        || n == "i" || n == "nobr" || n == "s" || n == "small" || n == "strike"
+        || n == "strong" || n == "tt" || n == "u"
+}
+
+priv fn marker(n: str) -> bool {
+    n == "td" || n == "th" || n == "caption" || n == "object" || n == "marquee" || n == "applet"
+}
+
+priv fn special(doc: Document, id: u64) -> bool {
+    let n = tag_name(doc, id)
+    if doc.nodes[id].ns != 0 { return integration(doc, id) || n == "annotation-xml" }
+    breaks_paragraph(n) || marker(n) || empty_tag(n) || head_tag(n) || group(n)
+        || n == "body" || n == "button" || n == "colgroup" || n == "frame" || n == "frameset"
+        || n == "head" || n == "html" || n == "iframe" || n == "noembed" || n == "select"
+        || n == "textarea" || n == "tr"
+}
+
+priv fn same_format(doc: Document, a: u64, b: u64) -> bool {
+    if tag_name(doc, a) != tag_name(doc, b) || doc.nodes[a].count != doc.nodes[b].count { return false }
+    for key in attributes(doc, a) {
+        let .Some(value) = attr(doc, b, key.name) else { return false }
+        if value != key.value { return false }
+    }
+    true
+}
+
+priv fn erase_format(mut t: Tree, at: u64) {
+    let _ = t.active.remove_copy(at) ?? 0
+}
+
+// Noah's Ark clause: at most three equal entries after the last marker.
+priv fn remember_format(mut t: Tree) {
+    let i = t.active.len()
+    let equal: u64 = 0
+    while i != 0 {
+        i -= 1
+        let prior = t.active[i]
+        if prior == 0 { break }
+        if same_format(t.doc, t.top, prior) {
+            equal += 1
+            if equal == 3 {
+                erase_format(mut t, i)
+                break
+            }
+        }
+    }
+    t.active.push(t.top)
+}
+
+priv fn active_index(t: Tree, name: str) -> u64 {
+    let i = t.active.len()
+    while i > 0 {
+        i -= 1
+        if t.active[i] == 0 { break }
+        if tag_name(t.doc, t.active[i]) == name { return i }
+    }
+    t.active.len()
+}
+
+priv fn clear_marker(mut t: Tree) {
+    let i = t.active.len()
+    while i > 0 {
+        i -= 1
+        if t.active[i] == 0 { break }
+    }
+    t.active.truncate(i)
+}
+
+priv fn reconstruct(mut t: Tree) fails { Limit } {
+    let first = t.active.len()
+    while first > 0 {
+        let id = t.active[first - 1]
+        if id == 0 || t.doc.nodes[id].end == 0 { break }
+        first -= 1
+    }
+    for k in first..t.active.len() {
+        let id = t.active[k]
+        let n = t.doc.nodes[id].name.clone()
+        let at = t.doc.nodes[id].base.to_u64()
+        let size = t.doc.nodes[id].count.to_u64()
+        open_element(mut t, n, at, size)?
+        t.active[k] = t.top
+    }
+}
+
+priv fn reconstruct_before(n: str) -> bool {
+    if n == "xmp" || n == "noscript" { return true }
+    !breaks_paragraph(n) && !head_tag(n) && !group(n) && n != "tr" && n != "td"
+        && n != "th" && n != "col" && n != "colgroup" && n != "caption"
+        && n != "rp" && n != "rt" && n != "rb" && n != "rtc" && n != "noembed"
+        && n != "textarea" && n != "iframe" && n != "param" && n != "source" && n != "track"
+}
+
+priv fn format_start(mut t: Tree, name: str) fails { Limit } {
+    if name == "a" {
+        let k = active_index(t, "a")
+        if k != t.active.len() {
+            let previous = t.active[k]
+            adopt(mut t, "a")?
+            unstack(mut t, previous)
+            if (try { t.active.index_of(previous)? }) is .Ok(index) { erase_format(mut t, index) }
+        }
+    }
+    if reconstruct_before(name) { reconstruct(mut t)? }
+    if name == "nobr" && in_scope(t, "nobr") != 0 {
+        adopt(mut t, "nobr")?
+        reconstruct(mut t)?
+    }
+}
+
+priv fn ordinary_end(mut t: Tree, name: str) {
+    let i = t.top
+    while i > t.body && i > 1 {
+        if tag_name(t.doc, i) == name && t.doc.nodes[i].ns == 0 {
+            close_through(mut t, i)
+            return
+        }
+        if special(t.doc, i) { return }
+        i = parent(t.doc, i)
+    }
+}
+
+// Create a detached node from a saved start tag. Attribute ranges are
+// immutable, so the clone shares those ranges with the original element.
+priv fn saved_node(mut t: Tree, old: u64, up: u64) -> u64 fails { Limit } {
+    let id = t.doc.nodes.len()
+    if id > 262144 { fail Limit { kind: "elements" } }
+    let fresh = Node {
+        name: t.doc.nodes[old].name.clone()
+        parent: up.to_u32()
+        base: t.doc.nodes[old].base
+        count: t.doc.nodes[old].count
+    }
+    t.doc.nodes.push(move fresh)
+    t.branches.push(Branch {})
+    id
+}
+
+priv fn reparent(mut t: Tree, child: u64, owner: u64, foster: bool) fails { Limit } {
+    let old = t.branches[child].owner
+    if old != 0 {
+        let k = t.branches[old].children.len()
+        while k > 0 {
+            k -= 1
+            if t.branches[old].children[k].id == child {
+                let _ = t.branches[old].children.remove_copy(k) catch {
+                    NotFound {} => fail Limit { kind: "placement" }
+                }
+                break
+            }
+        }
+    }
+    place(mut t, owner, Piece { id: child }, foster)?
+}
+
+priv fn wrap_contents(mut t: Tree, block: u64, wrapper: u64) {
+    let content = std.mem.take(mut t.branches[block].children)
+    for p in content {
+        if p.id != 0 { t.branches[p.id].owner = wrapper }
+    }
+    t.branches[wrapper].children = move content
+    t.branches[wrapper].owner = block
+    t.branches[block].children.push(Piece { id: wrapper })
+}
+
+// Rebuild active inline elements between the formatting element and the
+// furthest block. "below" is the element whose stack parent we must replace.
+priv fn adopt_block(mut t: Tree, slot: u64, block: u64, above: u64) fails { Limit } {
+    activate(mut t)
+    let target = t.active[slot]
+    let common = parent(t.doc, target)
+    let bookmark = slot
+    let below = block
+    let last = block
+    let node = parent(t.doc, block)
+    let steps: u64 = 0
+    while node != target {
+        if node == 0 { fail Limit { kind: "stack" } }
+        let up = parent(t.doc, node)
+        let k = t.active.index_of(node) ?? t.active.len()
+        steps += 1
+        t.doc.nodes[node].end = 1
+        if steps > 3 || k == t.active.len() {
+            if k < t.active.len() {
+                erase_format(mut t, k)
+                if k < bookmark { bookmark -= 1 }
+            }
+            t.doc.nodes[below].parent = up.to_u32()
+            t.depth -= 1
+        } else {
+            let copy = saved_node(mut t, node, up)?
+            t.doc.nodes[below].parent = copy.to_u32()
+            t.active[k] = copy
+            below = copy
+            if last == block { bookmark = k + 1 }
+            reparent(mut t, last, copy, false)?
+            last = copy
+        }
+        node = up
+    }
+    let foster = table_parent(t.doc, common)
+    reparent(mut t, last, common, foster)?
+    let replacement = saved_node(mut t, target, block)?
+    wrap_contents(mut t, block, replacement)
+    t.doc.nodes[below].parent = common.to_u32()
+    t.doc.nodes[target].end = 1
+    if above == 0 { t.top = replacement }
+    else { t.doc.nodes[above].parent = replacement.to_u32() }
+    let old_slot = t.active.index_of(target) ?? t.active.len()
+    if old_slot < t.active.len() {
+        erase_format(mut t, old_slot)
+        if old_slot < bookmark { bookmark -= 1 }
+    }
+    if bookmark >= t.active.len() { t.active.push(replacement) }
+    else {
+        t.active.insert_copy(bookmark, replacement) catch {
+            NotFound {} => fail Limit { kind: "placement" }
+        }
+    }
+}
+
+// Misnested formatting repair. Keep Blink's bounds of eight outer iterations
+// and three reconstructed inner entries, including the newer removal steps.
+priv fn adopt(mut t: Tree, name: str) fails { Limit } {
+    if tag_name(t.doc, t.top) == name && !t.active.contains(t.top) {
+        close_element(mut t)
+        return
+    }
+    for _ in 0..8u64 {
+        let slot = active_index(t, name)
+        if slot == t.active.len() {
+            ordinary_end(mut t, name)
+            return
+        }
+        let target = t.active[slot]
+        if t.doc.nodes[target].end != 0 {
+            erase_format(mut t, slot)
+            return
+        }
+        let id = t.top
+        let block: u64 = 0
+        let above: u64 = 0
+        let last: u64 = 0
+        while id != target {
+            if id == 0 { return }
+            let n = tag_name(t.doc, id)
+            if marker(n) || n == "table" || n == "select" || integration(t.doc, id) { return }
+            if special(t.doc, id) {
+                block = id
+                above = last
+            }
+            last = id
+            id = parent(t.doc, id)
+        }
+        if block == 0 {
+            close_through(mut t, target)
+            erase_format(mut t, slot)
+            return
+        }
+        adopt_block(mut t, slot, block, above)?
+    }
+}

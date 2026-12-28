@@ -2,6 +2,15 @@
 // selected html_tree_builder.cc rules. See licenses/Blink.txt.
 namespace blink
 
+priv fn write_literal(mut t: Tree, s: str) {
+    let start = t.doc.text.len().to_u32()
+    t.doc.text.push(s)
+    if !t.branches.is_empty() {
+        let end = t.doc.text.len().to_u32()
+        text_piece(mut t.branches[t.top], start, end)
+    }
+}
+
 priv fn append_data(mut t: Tree, value: str, raw: bool, references: bool) fails { Limit } {
     if t.templates != 0 || value.is_empty() { return }
     if !raw && !foreign_text(t) && value.contains("\x00") {
@@ -15,16 +24,18 @@ priv fn append_data(mut t: Tree, value: str, raw: bool, references: bool) fails 
         return
     }
     if t.frames && !raw {
+        let whitespace = ""
         for i in 0..value.len() {
             let b = value.byte(i)
-            if b < 128 && space(b) { std.text.push_byte(mut t.doc.text, b) }
+            if b < 128 && space(b) { std.text.push_byte(mut whitespace, b) }
         }
+        write_literal(mut t, whitespace)
         return
     }
     let from: u64 = 0
     if t.body == 0 && !raw {
         let first = skip_space(value, 0)
-        if t.head != 0 && first != 0 { t.doc.text.push(value[..first]) }
+        if t.head != 0 && first != 0 { write_literal(mut t, value[..first]) }
         if first == value.len() { return }
         ensure_body(mut t)?
         from = first
@@ -33,7 +44,21 @@ priv fn append_data(mut t: Tree, value: str, raw: bool, references: bool) fails 
         t.skip_lf = false
         if value.byte(from) == 10 { from += 1 }
     }
+    if tag_name(t.doc, t.top) == "colgroup" && !raw {
+        let first = skip_space(value, from)
+        if first > from { write_literal(mut t, value[from..first]) }
+        if first == value.len() { return }
+        close_element(mut t)
+        from = first
+    }
+    if !t.active.is_empty() && t.body != 0 && (!raw || tag_name(t.doc, t.top) == "plaintext")
+            && !foreign_text(t) && (!table_parent(t.doc, t.top) || skip_space(value, from) < value.len()) {
+        reconstruct(mut t)?
+    }
     let text = value[from..]
+    let foster = table_parent(t.doc, t.top) && skip_space(text, 0) != text.len()
+    if foster { activate(mut t) }
+    let mark = t.doc.text.len().to_u32()
     if t.frames_ok && t.body != 0 && skip_space(text, 0) != text.len() {
         for c in text.chars() {
             if c != 0 && c != 0xfffd && (c > 127 || !space(c.to_u8())) {
@@ -52,15 +77,18 @@ priv fn append_data(mut t: Tree, value: str, raw: bool, references: bool) fails 
     } else {
         t.doc.text.push(text)
     }
+    let end = t.doc.text.len().to_u32()
+    if !t.branches.is_empty() && end != mark {
+        let id = t.top
+        place(mut t, id, Piece { start: mark, end }, foster)?
+    }
 }
 
 priv fn emit_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
     if t.templates > 0 {
+        let raw = inert_tag(mut t, tag)?
         t.doc.attrs.truncate(tag.base)
-        if tag.name == "template" {
-            if tag.closing { t.templates -= 1 } else { t.templates += 1 }
-        }
-        return !tag.closing && is_raw(tag.name)
+        return raw
     }
     if foreign_tag(mut t, tag)? { return false }
     if tag.closing {
@@ -87,16 +115,17 @@ priv fn parse_normalized(s: str) -> Document fails { Limit } {
         let opening = s.byte(pos) == '<' && pos + 1 < s.len()
         if opening {
             let c = s.byte(pos + 1)
-            if c == '!' && s.matches_at(pos, "<![CDATA[") && foreign_text(t) && t.templates == 0 {
+            if c == '!' && s.matches_at(pos, "<![CDATA[") && in_cdata(t) {
                 cdata(mut t, s, mut pos)
                 continue
             }
             if c == '!' || c == '?' || (c == '/' && pos + 2 < s.len() && !alpha(s.byte(pos + 2))) {
                 t.skip_lf = false
-                if t.top == 0 && pos + 14 < s.len() && std.bytes.eq_ignore_ascii_case(s, pos, pos + 14, "<!doctype html") {
-                    t.standards = true
+                let end = after_markup(s, pos)
+                if t.top == 0 && pos + 9 < end && std.bytes.eq_ignore_ascii_case(s, pos, pos + 9, "<!doctype") {
+                    t.standards = standards(s, pos, end)
                 }
-                pos = after_markup(s, pos)
+                pos = end
                 continue
             }
             let closing = c == '/'
@@ -119,7 +148,11 @@ priv fn parse_normalized(s: str) -> Document fails { Limit } {
     }
     ensure_body(mut t)?
     while t.top > 0 { close_element(mut t) }
-    t.doc
+    t.doc.standards = t.standards
+    let copy = t.copy_selection
+    let doc = flatten(move t)?
+    if copy { return clone_selection(move doc)? }
+    doc
 }
 
 /// Parse a complete UTF-8 HTML document with scripting off. No resources

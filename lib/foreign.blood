@@ -102,6 +102,6 @@ priv fn cdata(mut t: Tree, s: str, mut pos: u64) {
     let end = std.bytes.find(s, first, s.len(), "]]>")
     let literal = s[first..end].clone()
     let cleaned = replace_null(literal)
-    t.doc.text.push(cleaned)
+    if t.templates == 0 { write_literal(mut t, cleaned) }
     pos = if end == s.len() { end } else { end + 3 }
 }

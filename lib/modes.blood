@@ -22,7 +22,8 @@ priv fn merge_tag(mut t: Tree, id: u64, base: u64) fails { Limit } {
         fail Limit { kind: "attributes" }
     }
     for k in old..old + count {
-        let copy = t.doc.attrs[k].clone()
+        let copy = Attribute { name: "", value: "" }
+        std.mem.swap(mut t.doc.attrs[k], mut copy)
         t.doc.attrs.push(move copy)
     }
     for entry in additions { t.doc.attrs.push(entry.clone()) }
@@ -55,6 +56,12 @@ priv fn start_frames(mut t: Tree, tag: Tag) -> bool fails { Limit } {
             let from = t.doc.nodes[t.body].first_byte.to_u64()
             let prefix = t.doc.text[..from].clone()
             t.doc.text = move prefix
+            if !t.branches.is_empty() {
+                t.branches.truncate(t.body)
+                let size = t.branches[1].children.len()
+                t.branches[1].children.truncate(size - 1)
+            }
+            t.active.clear()
             t.doc.nodes.truncate(t.body)
             t.doc.nodes[1].last = t.head.to_u32()
             t.doc.foreign = false

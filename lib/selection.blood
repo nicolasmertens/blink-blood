@@ -1,0 +1,72 @@
+// Port of the static single-selection branch of HTMLSelectedContentElement.
+// Copyright 2024 The Chromium Authors. See licenses/Chromium.txt.
+namespace blink
+
+priv fn html_element(doc: Document, id: u64, name: str) -> bool {
+    id != 0 && doc.nodes[id].ns == 0 && tag_name(doc, id) == name
+}
+
+priv fn enabled_target(doc: Document, id: u64, select: u64) -> bool {
+    let i = parent(doc, id)
+    while i != 0 {
+        if html_element(doc, i, "option") || html_element(doc, i, "selectedcontent")
+                || (i != select && html_element(doc, i, "select")) { return false }
+        i = parent(doc, i)
+    }
+    true
+}
+
+priv fn list_box(doc: Document, select: u64) -> bool {
+    if attr(doc, select, "size") is .Some(size) {
+        let n = std.num.parse_u64(size) catch {
+            std.Malformed {} => return false
+            std.Overflow {} => return false
+        }
+        return n > 1
+    }
+    false
+}
+
+priv fn chosen(doc: Document, select: u64) -> u64 {
+    let fallback: u64 = 0
+    let selected: u64 = 0
+    let i = select + 1
+    while i < doc.nodes[select].end.to_u64() {
+        if html_element(doc, i, "select") || html_element(doc, i, "datalist")
+                || html_element(doc, i, "selectedcontent") {
+            i = doc.nodes[i].end.to_u64()
+            continue
+        }
+        if html_element(doc, i, "option") {
+            if attr(doc, i, "selected").is_some() { selected = i }
+            let group = parent(doc, i)
+            let disabled = html_element(doc, group, "optgroup") && attr(doc, group, "disabled").is_some()
+            if fallback == 0 && !disabled && attr(doc, i, "disabled").is_none() { fallback = i }
+            i = doc.nodes[i].end.to_u64()
+            continue
+        }
+        i += 1
+    }
+    if selected != 0 || list_box(doc, select) { return selected }
+    fallback
+}
+
+// Simulate ReplaceChildren by reading the option's pieces during the final
+// walk. Each child gets a distinct ID. Attributes remain immutable and shared.
+priv fn clone_selection(move doc: Document) -> Document fails { Limit } {
+    let t = Tree { doc: move doc }
+    let end = t.doc.nodes.len()
+    for select in 1..end {
+        if !html_element(t.doc, select, "select") || attr(t.doc, select, "multiple").is_some() { continue }
+        let source = chosen(t.doc, select)
+        if source == 0 { continue }
+        let stop = t.doc.nodes[select].end.to_u64()
+        for id in select + 1..stop {
+            if html_element(t.doc, id, "selectedcontent") && enabled_target(t.doc, id, select) {
+                activate(mut t)
+                t.branches[id].source = source
+            }
+        }
+    }
+    flatten(move t)?
+}

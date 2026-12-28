@@ -62,12 +62,17 @@ priv fn in_scope(t: Tree, wanted: str) -> u64 {
     let i = t.top
     while i > t.body && i > 1 {
         let n = tag_name(t.doc, i)
-        if wanted != "table" && t.doc.nodes[i].ns != 0 && (integration(t.doc, i) || n == "annotation-xml") { return 0 }
-        if n == wanted && t.doc.nodes[i].ns == 0 { return i }
+        if wanted != "table" && wanted != "td" && wanted != "th" && wanted != "tr" && !group(wanted) && t.doc.nodes[i].ns != 0 && (integration(t.doc, i) || n == "annotation-xml") { return 0 }
+        if t.doc.nodes[i].ns != 0 {
+            i = parent(t.doc, i)
+            continue
+        }
+        if n == wanted { return i }
         if wanted == "li" && (n == "ul" || n == "ol") { return 0 }
         if (wanted == "dd" || wanted == "dt") && n == "dl" { return 0 }
         if wanted == "p" && (n == "button" || n == "th" || n == "td") { return 0 }
-        if n == "table" && wanted != "form" { return 0 }
+        if n == "table" { return 0 }
+        if marker(n) && wanted != "table" && wanted != "tr" && !group(wanted) { return 0 }
         i = parent(t.doc, i)
     }
     0
@@ -75,7 +80,8 @@ priv fn in_scope(t: Tree, wanted: str) -> u64 {
 
 priv fn close_through(mut t: Tree, id: u64) {
     if id == 0 { return }
-    while t.top >= id { close_element(mut t) }
+    while t.top != id && t.top != 0 { close_element(mut t) }
+    if t.top == id { close_element(mut t) }
 }
 
 priv fn close_named(mut t: Tree, name: str) {
@@ -88,7 +94,7 @@ priv fn group(name: str) -> bool {
 }
 
 // ProcessStartTagForInTable, InTableBody, InRow and InCell. Insert omitted
-// tbody, tr and colgroup elements. Non-table foster parenting is not modeled.
+// tbody, tr and colgroup elements. construction.blood handles foster placement.
 priv fn table_start(mut t: Tree, name: str) -> bool fails { Limit } {
     let table = in_scope(t, "table")
     if table == 0 { return false }
@@ -115,6 +121,18 @@ priv fn in_body(mut t: Tree, name: str) -> bool fails { Limit } {
         return table_start(mut t, name)?
     }
     if name == "frame" { return false }
+    if name == "table" {
+        let i = t.top
+        while i > t.body {
+            let current = tag_name(t.doc, i)
+            if current == "td" || current == "th" || current == "caption" { break }
+            if current == "table" {
+                close_through(mut t, i)
+                break
+            }
+            i = parent(t.doc, i)
+        }
+    }
     if name == "rb" || name == "rtc" || name == "rt" || name == "rp" {
         close_ruby(mut t, name)
     }
@@ -135,9 +153,9 @@ priv fn in_body(mut t: Tree, name: str) -> bool fails { Limit } {
     } else if name == "dd" || name == "dt" {
         close_named(mut t, "dd")
         close_named(mut t, "dt")
-    } else if name == "a" || name == "button" {
+    } else if name == "button" {
         close_named(mut t, name)
-    } else if name == "form" && in_scope(t, "form") != 0 {
+    } else if name == "form" && t.form != 0 {
         return false
     } else if name == "option" || name == "optgroup" {
         if tag_name(t.doc, t.top) == "option" { close_element(mut t) }
@@ -151,6 +169,9 @@ priv fn in_body(mut t: Tree, name: str) -> bool fails { Limit } {
 priv fn start_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
     let n = t.doc.attrs.len() - tag.base
     let name = tag.name
+    if tag_name(t.doc, t.top) == "colgroup" && name != "col" && name != "template" {
+        close_element(mut t)
+    }
     if name == "html" {
         if t.top != 0 {
             merge_tag(mut t, 1, tag.base)?
@@ -181,15 +202,19 @@ priv fn start_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
     if t.frames_ok && blocks_frameset(t, name, tag.base) { t.frames_ok = false }
     if t.body == 0 && head_tag(name) {
         ensure_head(mut t)?
+        if name == "noscript" && tag_name(t.doc, t.top) == "noscript" { return false }
         if t.top == 1 {
+            if t.doc.text.len() != t.doc.nodes[t.head].last_byte.to_u64() { activate(mut t) }
             t.top = t.head
             t.depth = 2
         }
     } else {
         ensure_body(mut t)?
         if !in_body(mut t, name)? { return false }
+        if !t.active.is_empty() { format_start(mut t, name)? }
     }
     if name == "script" { t.doc.scripts = true }
+    if name == "selectedcontent" { t.copy_selection = true }
     if name == "svg" || name == "math" {
         insert_foreign(mut t, tag, if name == "svg" { SVG } else { MATH })?
         return true
@@ -200,7 +225,12 @@ priv fn start_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
         return true
     }
     open_element(mut t, name, tag.base, n)?
-    if name == "template" {
+    if formatting(name) { remember_format(mut t) }
+    if marker(name) { t.active.push(0) }
+    if name == "form" {
+        t.form = t.top
+        if table_parent(t.doc, parent(t.doc, t.top)) { close_element(mut t) }
+    } else if name == "template" {
         t.templates = 1
         close_element(mut t)
     } else if empty_tag(name) {
@@ -225,6 +255,15 @@ priv fn end_tag(mut t: Tree, name: str) fails { Limit } {
         ensure_body(mut t)?
         return
     }
+    if name == "form" {
+        let id = t.form
+        t.form = 0
+        if id != 0 && in_scope(t, "form") == id {
+            while implied_end(tag_name(t.doc, t.top)) { close_element(mut t) }
+            unstack(mut t, id)
+        }
+        return
+    }
     if name == "br" {
         ensure_body(mut t)?
         open_element(mut t, "br", 0, 0)?
@@ -247,5 +286,11 @@ priv fn end_tag(mut t: Tree, name: str) fails { Limit } {
         }
         return
     }
-    close_named(mut t, name)
+    if formatting(name) {
+        adopt(mut t, name)?
+    } else if breaks_paragraph(name) || marker(name) || group(name) || name == "tr" || name == "button" || name == "select" {
+        close_named(mut t, name)
+    } else {
+        ordinary_end(mut t, name)
+    }
 }

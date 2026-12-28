@@ -70,3 +70,41 @@ test "repeat html attributes, preformatted text, ruby and framesets" {
     assert tag_name(frames, 3) == "frameset"
     assert tag_name(frames, 4) == "frame"
 }
+
+test "table foster parenting moves text and elements before the table" {
+    let doc = parse("<table>X<b>Y</b><tr><td>inside</table>after")?
+    assert tag_name(doc, 4) == "b"
+    assert parent(doc, 4) == 3
+    assert tag_name(doc, 5) == "table"
+    assert text_content(doc, 3) == "XYinsideafter"
+    assert text_content(doc, 5) == "inside"
+}
+
+test "misnested formatting splits links without moving adjacent text" {
+    let doc = parse("<a href=z>one<p>two</a>three</p>")?
+    assert tag_name(doc, 4) == "a"
+    assert text_content(doc, 4) == "one"
+    assert parent(doc, 5) == 3
+    assert text_content(doc, 5) == "twothree"
+    assert parent(doc, 6) == 5
+    assert tag_name(doc, 6) == "a"
+    assert attr(doc, 6, "href") == .Some("z")
+    assert text_content(doc, 6) == "two"
+}
+
+test "selectedcontent shares immutable attributes and assigns new element IDs" {
+    let doc = parse("<select><button><selectedcontent></button><option>First<option selected><b lang=nl>Twee</b></select>")?
+    assert text_content(doc, 4) == "TweeFirstTwee"
+    assert tag_name(doc, 7) == "b"
+    assert parent(doc, 7) == 6
+    assert parent(doc, 10) == 9
+    assert attr(doc, 7, "lang") == .Some("nl")
+    assert attr(doc, 10, "lang") == .Some("nl")
+}
+
+test "doctype changes implicit paragraph closure around tables" {
+    let modern = parse("<!doctype html><p>one<table></table>two")?
+    let quirks = parse("<p>one<table></table>two")?
+    assert parent(modern, 5) == 3
+    assert parent(quirks, 5) == 4
+}

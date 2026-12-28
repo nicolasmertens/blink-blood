@@ -68,3 +68,16 @@ files provide spelling tables. `tools/svg_names.py` reproduces them, including
 the additional names in Blink's case-adjustment code. MathML uses
 `definitionURL`. This is HTML syntax with foreign islands, not XML parsing,
 graphics rendering or an implementation of the SVG DOM.
+
+## Repair and selection
+
+The port follows the foster parenting, active formatting list, reconstruction,
+adoption, scope and quirks-mode rules in html_tree_builder.cc,
+html_construction_site.cc, html_stack_item.h, html_element_stack.cc and
+html_formatting_element_list.cc. The normal case writes preorder indices
+directly. Reparenting switches to a temporary child list, flattened on
+completion. Nested template fragments are skipped using HTML and foreign
+boundaries. The static single-select branch of
+[html_selected_content_element.cc](https://chromium.googlesource.com/chromium/src/+/0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e/third_party/blink/renderer/core/html/forms/html_selected_content_element.cc)
+supplies the ancestor checks and cloning behavior. There are no lifecycle
+callbacks or live selection changes.
