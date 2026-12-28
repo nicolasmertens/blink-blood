@@ -81,3 +81,16 @@ boundaries. The static single-select branch of
 [html_selected_content_element.cc](https://chromium.googlesource.com/chromium/src/+/0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e/third_party/blink/renderer/core/html/forms/html_selected_content_element.cc)
 supplies the ancestor checks and cloning behavior. There are no lifecycle
 callbacks or live selection changes.
+
+## CSS syntax
+
+The port follows [css_tokenizer.cc](https://chromium.googlesource.com/chromium/src/+/0cefb18236a23db1ebb6b2bc040fbbaf8cbe759e/third_party/blink/renderer/core/css/parser/css_tokenizer.cc)
+and css_parser_idioms.cc/h. It implements character lookahead, names, escapes,
+numeric tokens, strings, URLs, bad-token recovery, punctuation, hash types
+and optional Unicode ranges. UTF-8 bytes replace the UTF-16 input stream.
+Numeric spellings are kept verbatim, so clients can decide whether and how
+to round. Comments are skipped. Block nesting flags, keyword IDs and EOF
+are omitted. The test reader extracts literal calls from css_tokenizer_test.cc
+at the same revision. As in Blink's tests, compare up to three tokens per
+case plus the dedicated long stream. Inputs with unpaired UTF-16 surrogates
+are outside the API.

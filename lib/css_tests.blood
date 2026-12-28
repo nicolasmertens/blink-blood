@@ -1,0 +1,42 @@
+namespace blink
+
+test "css identifier classification and escape handling" {
+    let ts = css_tokens("a/*comment*/#\\31 2.π\\:one\\000021\r\nX #3", false)?
+    assert ts.len() == 6
+    assert ts[0].kind == "ident"
+    assert ts[1] == CssToken { kind: "hash-id", value: "12" }
+    assert ts[3].value == "π:one!X"
+    assert ts[5] == CssToken { kind: "hash", value: "3" }
+}
+
+test "css decimal, unit and exponent spellings survive" {
+    let ts = css_tokens("+.5e-2p\\78  -002% 1e+ .1", false)?
+    assert ts[0] == CssToken { kind: "dimension", value: "+.5e-2", unit: "px" }
+    assert ts[2] == CssToken { kind: "percentage", value: "-002" }
+    assert ts[4] == CssToken { kind: "dimension", value: "1", unit: "e" }
+    assert ts[5].value == "+"
+    assert ts[7].kind == "number"
+}
+
+test "css string and url errors recover at the correct boundary" {
+    let ts = css_tokens("url( hello\\ world )url('a')url(b c\\)d)'ok\\\nx'\"oops\nx", false)?
+    assert ts[0] == CssToken { kind: "url", value: "hello world" }
+    assert ts[1].kind == "function"
+    assert ts[2].value == "a"
+    assert ts[4].kind == "bad-url"
+    assert ts[5].value == "okx"
+    assert ts[6].kind == "bad-string"
+    assert ts[7].kind == "space"
+    assert ts[8].value == "x"
+}
+
+test "css input replacement and unicode range mode" {
+    let ts = css_tokens("U+4??,u+10-1f,\\D800 \x00\\🌀", true)?
+    assert ts[0].range_start == 0x400
+    assert ts[0].range_end == 0x4ff
+    assert ts[2].range_end == 31
+    assert ts[4].value == "��🌀"
+    let plain = css_tokens("U+0041", false)?
+    assert plain[0].value == "U"
+    assert plain[1].kind == "number"
+}

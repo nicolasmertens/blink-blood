@@ -1,0 +1,295 @@
+// Port of CSSTokenizer and the escape/name algorithms in css_parser_idioms.
+// Copyright 2014, 2019 The Chromium Authors. See licenses/Chromium.txt.
+// Copyright (C) 2013 Google Inc. All rights reserved. See licenses/Blink.txt.
+namespace blink
+
+/// Numbers retain the original spelling, including exponent and sign.
+/// Only dimensions have a unit. Ranges have inclusive numeric endpoints.
+/// Punctuation uses its own spelling as the kind. No synthetic EOF token.
+@derive(Eq, std.Json)
+pub struct CssToken {
+    pub kind: str
+    pub value: str = ""
+    pub unit: str = ""
+    pub range_start: u32 = 0
+    pub range_end: u32 = 0
+}
+
+priv fn peek(s: str, i: u64) -> u8 {
+    if i < s.len() { return s.byte(i) }
+    0
+}
+
+priv fn css_newline(c: u8) -> bool { c == 10 || c == 12 || c == 13 }
+
+priv fn css_one_space(s: str, mut i: u64) {
+    if s.matches_at(i, "\r\n") { i += 2 }
+    else if space(peek(s, i)) { i += 1 }
+}
+
+priv fn escape_at(s: str, i: u64) -> bool {
+    peek(s, i) == '\\' && !css_newline(peek(s, i + 1))
+}
+
+priv fn initial(c: u8) -> bool { alpha(c) || c == '_' || c >= 128 }
+
+priv fn name_byte(c: u8) -> bool { initial(c) || digit(c) || c == '-' }
+
+priv fn identifier_at(s: str, i: u64) -> bool {
+    let a = peek(s, i)
+    if a == '-' {
+        let b = peek(s, i + 1)
+        return b == '-' || initial(b) || escape_at(s, i + 1)
+    }
+    initial(a) || escape_at(s, i)
+}
+
+// Enter at a valid backslash, consume at most six hex digits and one
+// following space. The caller has already replaced input NUL code points.
+priv fn css_escape(s: str, mut i: u64) -> u32 {
+    i += 1
+    if i == s.len() { return 0xfffd }
+    if hex_digit(s.byte(i)) == 16 {
+        let ch = std.text.decode_char(s, i)
+        i += ch.len
+        return ch.c
+    }
+    let n: u64 = 0
+    let stop = i + 6
+    while i < stop && hex_digit(peek(s, i)) < 16 {
+        n = n * 16 + hex_digit(s.byte(i))
+        i += 1
+    }
+    css_one_space(s, mut i)
+    unicode_or_replacement(n)
+}
+
+priv fn css_name(s: str, mut i: u64) -> str {
+    let result = ""
+    while i < s.len() {
+        let start = i
+        while i < s.len() && name_byte(s.byte(i)) { i += 1 }
+        result.push(s[start..i])
+        if !escape_at(s, i) { break }
+        std.text.push_scalar(mut result, css_escape(s, mut i))
+    }
+    result
+}
+
+priv fn number_at(s: str, at: u64) -> bool {
+    let i = at
+    if peek(s, i) == '+' || peek(s, i) == '-' { i += 1 }
+    digit(peek(s, i)) || (peek(s, i) == '.' && digit(peek(s, i + 1)))
+}
+
+priv fn digits_end(s: str, from: u64) -> u64 {
+    let i = from
+    while digit(peek(s, i)) { i += 1 }
+    i
+}
+
+priv fn number_end(s: str, start: u64) -> u64 {
+    let i = start
+    if peek(s, i) == '+' || peek(s, i) == '-' { i += 1 }
+    i = digits_end(s, i)
+    if peek(s, i) == '.' && digit(peek(s, i + 1)) { i = digits_end(s, i + 1) }
+    if peek(s, i) == 'e' || peek(s, i) == 'E' {
+        let j = i + 1
+        if peek(s, j) == '+' || peek(s, j) == '-' { j += 1 }
+        if digit(peek(s, j)) { i = digits_end(s, j) }
+    }
+    i
+}
+
+priv fn css_numeric(s: str, mut i: u64) -> CssToken {
+    let start = i
+    i = number_end(s, i)
+    let value = s[start..i].clone()
+    if identifier_at(s, i) {
+        return CssToken { kind: "dimension", value: move value, unit: css_name(s, mut i) }
+    }
+    if peek(s, i) == '%' {
+        i += 1
+        return CssToken { kind: "percentage", value: move value }
+    }
+    CssToken { kind: "number", value: move value }
+}
+
+priv fn css_string(s: str, mut i: u64) -> CssToken {
+    let quote = s.byte(i)
+    i += 1
+    let value = ""
+    while i < s.len() {
+        let start = i
+        while i < s.len() {
+            let b = s.byte(i)
+            if b == quote || b == '\\' || css_newline(b) { break }
+            i += 1
+        }
+        value.push(s[start..i])
+        if i == s.len() { break }
+        if s.byte(i) == quote {
+            i += 1
+            break
+        }
+        if css_newline(s.byte(i)) { return CssToken { kind: "bad-string" } }
+        if i + 1 == s.len() {
+            i += 1
+            break
+        }
+        if css_newline(s.byte(i + 1)) {
+            i += 1
+            css_one_space(s, mut i)
+        } else {
+            std.text.push_scalar(mut value, css_escape(s, mut i))
+        }
+    }
+    CssToken { kind: "string", value: move value }
+}
+
+priv fn bad_url(s: str, mut i: u64) -> CssToken {
+    while i < s.len() {
+        if escape_at(s, i) {
+            css_escape(s, mut i)
+        } else {
+            i += 1
+            if s.byte(i - 1) == ')' { break }
+        }
+    }
+    CssToken { kind: "bad-url" }
+}
+
+priv fn css_url(s: str, mut i: u64) -> CssToken {
+    let value = ""
+    while i < s.len() {
+        let start = i
+        while i < s.len() {
+            let b = s.byte(i)
+            if b <= 32 || b == 127 || b == 34 || b == 39 || b == '(' || b == ')' || b == '\\' { break }
+            i += 1
+        }
+        value.push(s[start..i])
+        if i == s.len() { break }
+        if escape_at(s, i) {
+            std.text.push_scalar(mut value, css_escape(s, mut i))
+            continue
+        }
+        i = skip_space(s, i)
+        if i == s.len() { break }
+        if s.byte(i) == ')' {
+            i += 1
+            break
+        }
+        return bad_url(s, mut i)
+    }
+    CssToken { kind: "url", value: move value }
+}
+
+priv fn css_ident_like(s: str, mut i: u64) -> CssToken {
+    let value = css_name(s, mut i)
+    if peek(s, i) != '(' { return CssToken { kind: "ident", value: move value } }
+    i += 1
+    if std.text.eq_ignore_ascii_case(value, "url") {
+        i = skip_space(s, i)
+        let next = peek(s, i)
+        if next != 34 && next != 39 { return css_url(s, mut i) }
+    }
+    CssToken { kind: "function", value: move value }
+}
+
+priv fn range_digits(s: str, mut i: u64) -> u64 {
+    let stop = i + 6
+    let n: u64 = 0
+    while i < stop && hex_digit(peek(s, i)) < 16 {
+        n = n * 16 + hex_digit(s.byte(i))
+        i += 1
+    }
+    n
+}
+
+priv fn css_range(s: str, mut i: u64) -> CssToken {
+    i += 2
+    let stop = i + 6
+    let start = range_digits(s, mut i)
+    let end = start
+    if i < stop && peek(s, i) == '?' {
+        while i < stop && peek(s, i) == '?' {
+            start *= 16
+            end = end * 16 + 15
+            i += 1
+        }
+    } else if peek(s, i) == '-' && hex_digit(peek(s, i + 1)) < 16 {
+        i += 1
+        end = range_digits(s, mut i)
+    }
+    CssToken { kind: "unicode-range", range_start: start.to_u32(), range_end: end.to_u32() }
+}
+
+priv fn css_next(s: str, mut i: u64, ranges: bool) -> CssToken {
+    let b = s.byte(i)
+    if space(b) {
+        i = skip_space(s, i)
+        return CssToken { kind: "space" }
+    }
+    if b == 34 || b == 39 { return css_string(s, mut i) }
+    if number_at(s, i) { return css_numeric(s, mut i) }
+    let next = peek(s, i + 1)
+    if b == '-' && s.matches_at(i, "-->") {
+        i += 3
+        return CssToken { kind: "cdc" }
+    }
+    if b == '<' && s.matches_at(i, "<!--") {
+        i += 4
+        return CssToken { kind: "cdo" }
+    }
+    if b == '#' && (name_byte(next) || escape_at(s, i + 1)) {
+        i += 1
+        let kind = if identifier_at(s, i) { "hash-id" } else { "hash" }
+        return CssToken { kind, value: css_name(s, mut i) }
+    }
+    if b == '@' && identifier_at(s, i + 1) {
+        i += 1
+        return CssToken { kind: "at", value: css_name(s, mut i) }
+    }
+    if ranges && (b == 'U' || b == 'u') && next == '+'
+            && (hex_digit(peek(s, i + 2)) < 16 || peek(s, i + 2) == '?') {
+        return css_range(s, mut i)
+    }
+    if identifier_at(s, i) { return css_ident_like(s, mut i) }
+    let start = i
+    i += 1
+    if (next == '=' && (b == '*' || b == '^' || b == '$' || b == '~' || b == '|'))
+            || (b == '|' && next == '|') {
+        i += 1
+        return CssToken { kind: s[start..i].clone() }
+    }
+    if b == '(' || b == ')' || b == '[' || b == ']' || b == '{' || b == '}'
+            || b == ',' || b == ':' || b == ';' {
+        return CssToken { kind: s[start..i].clone() }
+    }
+    CssToken { kind: "delim", value: s[start..i].clone() }
+}
+
+priv fn css_stream(s: str, ranges: bool) -> Vec<CssToken> fails { Limit } {
+    let i: u64 = 0
+    let result: Vec<CssToken> = []
+    while i < s.len() {
+        if s.matches_at(i, "/*") {
+            let end = std.bytes.find(s, i + 2, s.len(), "*/")
+            if end == s.len() { break }
+            i = end + 2
+            continue
+        }
+        if result.len() >= 65536 { fail Limit { kind: "tokens" } }
+        result.push(css_next(s, mut i, ranges))
+    }
+    result
+}
+
+/// Consume CSS syntax with Blink's comment-skipping token stream. Enable
+/// ranges for unicode-range descriptors. Use false for ordinary CSS.
+pub fn css_tokens(source: str, ranges: bool) -> Vec<CssToken> fails { Limit } {
+    if source.len() > 1048576 { fail Limit { kind: "css" } }
+    if source.contains("\x00") { return css_stream(replace_null(source), ranges)? }
+    css_stream(source, ranges)?
+}

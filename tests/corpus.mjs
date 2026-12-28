@@ -8,7 +8,8 @@ import {batch} from './common.mjs';
 import {Chrome} from './chrome.mjs';
 
 const {cases, skipped} = JSON.parse(execFileSync('python3', ['tests/corpus.py', process.argv[2]], {encoding:'utf8'}));
-assert.ok(cases.length > 1000);
+assert.equal(cases.length, 1592);
+assert.equal(skipped, 200);
 const input = cases.map(({input})=>input);
 const chrome = new Chrome();
 const expected = [];
