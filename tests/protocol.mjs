@@ -21,6 +21,14 @@ assert.equal(JSON.parse(run(['query','li:unknown'],'<li>',false)).error,'selecto
 assert.equal(JSON.parse(run(['query'],'',false)).error,'arguments');
 assert.equal(JSON.parse(run(['unknown'],'',false)).error,'operation');
 assert.equal(JSON.parse(run(['decode'],'&#x1F331;')),'🌱');
+const sample = '<main><a href=x>Read</a></main>';
+assert.equal(JSON.parse(run(['first','4',':scope > a'],sample)),5);
+assert.equal(JSON.parse(run(['matches','5','a'],sample)),true);
+assert.equal(JSON.parse(run(['closest','5','main'],sample)),4);
+assert.equal(JSON.parse(run(['inner','4'],sample)),'<a href="x">Read</a>');
+assert.equal(JSON.parse(run(['outer','999'],sample)),'');
+assert.equal(JSON.parse(run(['inner','oops'],sample,false)).error,'arguments');
+assert.equal(JSON.parse(run(['matches','a'],sample,false)).error,'arguments');
 const mixed = 'a&Ł😀ñ'.repeat(10000)+' &copy;';
 assert.deepEqual(batch([hello,{op:'decode',input:mixed},hello]),
   ['Hello & Hi',mixed.slice(0,-6)+'©','Hello & Hi']);

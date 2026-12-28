@@ -222,3 +222,13 @@ standard](https://html.spec.whatwg.org/multipage/form-elements.html) and
 [Selectors Level 4](https://www.w3.org/TR/selectors-4/). They are checked
 against DOM properties and selector results on inert synthetic documents.
 There is no event processing, validation, focus, editing or submission.
+
+## Element queries and markup
+
+`css/selector_query.cc/h` contributes the inclusive ancestor walk, original
+target scoping, first and all match paths and the single-compound fast path.
+The selector grammar and general mask evaluation remain independent code.
+`editing/serializers/markup_formatter.cc/h` contributes the HTML text and
+attribute masks, raw-text contexts and end-tag rules. Serialization iterates
+the compact document, with its documented omissions. Browser tests compare
+inner and outer HTML for every retained element of the serialization sample.

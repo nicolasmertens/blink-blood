@@ -91,6 +91,7 @@ priv fn cascade_rule(doc: Document, mut c: Author, head: Vec<CssToken>, decl: De
     c.work += (head.len() + 1) * count(doc)
     if c.work > 67108864 { fail Limit { kind: "style matches" } }
     c.report.rules += 1
+    let scope = document_scope(doc)
     let masks: Vec<Vec<u8>> = []
     let weights: Vec<u64> = []
     let root = plan.groups.len() - 1
@@ -101,14 +102,14 @@ priv fn cascade_rule(doc: Document, mut c: Author, head: Vec<CssToken>, decl: De
             let weight = specificity(chain, weights)
             if weight > top { top = weight }
         }
-        let hits = match_group(doc, group, masks)
+        let hits = match_group(doc, scope, group, masks)
         masks.push(move hits)
         weights.push(top)
     }
     // A selector list uses the strongest *matching* branch. A functional
     // pseudo uses the strongest possible branch, even if it did not match.
     for chain in plan.groups[root].choices {
-        let hits = match_chain(doc, chain, false, masks)
+        let hits = match_chain(doc, scope, chain, false, masks)
         let weight = specificity(chain, weights)
         for id in 1..hits.len() {
             if hits[id] != 0 { apply_rule(mut c.table[id], decl, false, layer, weight) }

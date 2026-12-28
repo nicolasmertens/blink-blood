@@ -151,3 +151,13 @@ test "first doctype controls paragraph closure even with a second declaration" {
     let quirks = parse("<!doctype foo><!doctype html><p>A<table>")?
     assert parent(standard, 5) == 3 && parent(quirks, 5) == 4
 }
+
+test "HTML serialization escapes attribute and text contexts separately" {
+    let doc = parse("<p data-k='&quot;<>&amp;'>A&nbsp;B &lt; &amp;<br>C</p><script>1<2</script>")?
+    assert inner_html(doc, 4)? == "A&nbsp;B &lt; &amp;<br>C"
+    assert outer_html(doc, 4)? == "<p data-k=\"&quot;&lt;&gt;&amp;\">A&nbsp;B &lt; &amp;<br>C</p>"
+    assert inner_html(doc, 6)? == "1<2"
+    assert inner_html(doc, 5)? == ""
+    let fragment = parse_fragment("left <svg><path/></svg> right", "div")?
+    assert outer_html(fragment, 0)? == "left <svg><path></path></svg> right"
+}

@@ -1,0 +1,86 @@
+// Port of SelectorQuery::Matches, Closest, QueryFirst and QueryAll.
+// Copyright (C) 2011, 2013 Apple Inc. All rights reserved.
+// Copyright (C) 2014 Samsung Electronics. All rights reserved.
+// See licenses/Blink.txt. Uses the independent matching engine in query.blood.
+namespace blink
+
+priv fn document_scope(doc: Document) -> u64 { if doc.fragment { 0 } else { 1 } }
+
+// Fast path for a single compound with no positional or group dependencies.
+// No match vector is needed, and QueryFirst can return at the first hit.
+priv fn local_match(plan: Selector) -> bool {
+    if plan.groups.len() != 1 || plan.groups[0].choices.len() != 1 { return false }
+    let chain = plan.groups[0].choices[0]
+    if chain.steps.len() != 1 { return false }
+    for f in chain.steps[0].filters {
+        if f.group > 0 || state_pseudo(f.kind) || f.kind.starts_with("nth-")
+                || f.kind.ends_with("of-type") { return false }
+    }
+    true
+}
+
+priv fn match_compound(doc: Document, scope: u64, id: u64, plan: Selector) -> bool {
+    for f in plan.groups[0].choices[0].steps[0].filters {
+        if !match_one(doc, scope, id, f, []) { return false }
+    }
+    true
+}
+
+/// Element.matches, with the target element serving as :scope.
+pub fn matches(doc: Document, id: u64, plan: Selector) -> bool {
+    if id == 0 || id >= doc.nodes.len() { return false }
+    if local_match(plan) { return match_compound(doc, id, id, plan) }
+    evaluated(doc, id, plan)[id] != 0
+}
+
+/// Return the target or its nearest matching ancestor, or zero. The
+/// original target stays the scope even as the ancestor walk proceeds.
+pub fn closest(doc: Document, id: u64, plan: Selector) -> u64 {
+    if id == 0 || id >= doc.nodes.len() { return 0 }
+    let simple = local_match(plan)
+    let hits = if simple { [] } else { evaluated(doc, id, plan) }
+    let current = id
+    while current != 0 {
+        if simple {
+            if match_compound(doc, id, current, plan) { return current }
+        } else if hits[current] != 0 { return current }
+        current = parent(doc, current)
+    }
+    0
+}
+
+priv fn visit_matches(doc: Document, root: u64, plan: Selector, first: bool) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if root >= doc.nodes.len() { return out }
+    let scope = if root == 0 { document_scope(doc) } else { root }
+    let stop = if root == 0 { doc.nodes.len() } else { subtree_end(doc, root) }
+    let simple = local_match(plan)
+    // A selector may reference ancestors and siblings outside the subtree.
+    // Restrict results only, preserving those dependencies during matching.
+    let hits = if simple { [] } else { evaluated(doc, scope, plan) }
+    for id in root + 1..stop {
+        if simple {
+            if !match_compound(doc, scope, id, plan) { continue }
+        } else if hits[id] == 0 { continue }
+        out.push(id)
+        if first { break }
+    }
+    out
+}
+
+/// Descendant elements only. Root zero searches the whole document.
+pub fn query_from(doc: Document, root: u64, plan: Selector) -> Vec<u64> {
+    visit_matches(doc, root, plan, false)
+}
+
+/// First matching descendant or zero. Root zero searches the document.
+pub fn query_first(doc: Document, root: u64, plan: Selector) -> u64 {
+    let ids = visit_matches(doc, root, plan, true)
+    if ids.is_empty() { return 0 }
+    ids[0]
+}
+
+/// Evaluate a compiled selector against a document, in document order.
+pub fn query_with(doc: Document, plan: Selector) -> Vec<u64> {
+    query_from(doc, 0, plan)
+}

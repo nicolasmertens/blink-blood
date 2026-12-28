@@ -20,6 +20,7 @@ node tests/dom.mjs "$archive"
 node tests/dom.mjs build/upstream --wpt
 node tests/css.mjs "$core/css/parser/css_tokenizer_test.cc"
 node tests/selectors.mjs
+node tests/scoped.mjs
 node tests/snapshot.mjs
 node tests/controls.mjs
 node tests/tables.mjs

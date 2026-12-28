@@ -68,7 +68,7 @@ priv fn attribute_matches(doc: Document, id: u64, f: Filter) -> bool {
     false
 }
 
-priv fn match_one(doc: Document, id: u64, f: Filter, masks: Vec<Vec<u8>>) -> bool {
+priv fn match_one(doc: Document, scope: u64, id: u64, f: Filter, masks: Vec<Vec<u8>>) -> bool {
     match f.kind {
         "tag" => std.text.eq_ignore_ascii_case(tag_name(doc, id), f.value)
         "id" => {
@@ -85,7 +85,7 @@ priv fn match_one(doc: Document, id: u64, f: Filter, masks: Vec<Vec<u8>>) -> boo
         "last-child" => next_sibling(doc, id) == 0
         "only-child" => previous(doc, id) == 0 && next_sibling(doc, id) == 0
         "root" => id == 1 && !doc.fragment
-        "scope" => id == 1 && !doc.fragment
+        "scope" => id == scope
         "not" => masks[f.group - 1][id] == 0
         "link" => link_element(doc, id)
         "any-link" => link_element(doc, id)
@@ -137,7 +137,7 @@ priv fn positions(doc: Document, f: Filter, masks: Vec<Vec<u8>>, back: bool, mut
     }
 }
 
-priv fn filter_step(doc: Document, step: Step, masks: Vec<Vec<u8>>, mut hits: Vec<u8>) {
+priv fn filter_step(doc: Document, scope: u64, step: Step, masks: Vec<Vec<u8>>, mut hits: Vec<u8>) {
     for f in step.filters {
         if state_pseudo(f.kind) {
             apply_control_filter(doc, f.kind, mut hits)
@@ -147,7 +147,7 @@ priv fn filter_step(doc: Document, step: Step, masks: Vec<Vec<u8>>, mut hits: Ve
             if f.kind == "only-of-type" { positions(doc, f, masks, true, mut hits) }
         } else {
             for id in 1..hits.len() {
-                if hits[id] != 0 && !match_one(doc, id, f, masks) { hits[id] = 0 }
+                if hits[id] != 0 && !match_one(doc, scope, id, f, masks) { hits[id] = 0 }
             }
         }
     }
@@ -170,7 +170,7 @@ priv fn relate(doc: Document, axis: u8, prior: Vec<u8>, reverse: bool) -> Vec<u8
     result
 }
 
-priv fn match_chain(doc: Document, chain: Chain, relative: bool, masks: Vec<Vec<u8>>) -> Vec<u8> {
+priv fn match_chain(doc: Document, scope: u64, chain: Chain, relative: bool, masks: Vec<Vec<u8>>) -> Vec<u8> {
     let n = doc.nodes.len()
     let hits = std.Vec.filled<u8>(n, 1)
     hits[0] = 0
@@ -179,17 +179,17 @@ priv fn match_chain(doc: Document, chain: Chain, relative: bool, masks: Vec<Vec<
         let i = if relative { size - 1 - k } else { k }
         let axis = chain.steps[i].axis
         if !relative && axis != 0 { hits = relate(doc, axis, hits, false) }
-        filter_step(doc, chain.steps[i], masks, mut hits)
+        filter_step(doc, scope, chain.steps[i], masks, mut hits)
         if relative { hits = relate(doc, axis, hits, true) }
     }
     hits
 }
 
-priv fn match_group(doc: Document, group: SelectorGroup, masks: Vec<Vec<u8>>) -> Vec<u8> {
+priv fn match_group(doc: Document, scope: u64, group: SelectorGroup, masks: Vec<Vec<u8>>) -> Vec<u8> {
     let n = doc.nodes.len()
     let combined = std.Vec.filled<u8>(n, 0)
     for chain in group.choices {
-        let hits = match_chain(doc, chain, group.relative, masks)
+        let hits = match_chain(doc, scope, chain, group.relative, masks)
         if group.choices.len() == 1 { return hits }
         for id in 1..n {
             if hits[id] != 0 { combined[id] = 1 }
@@ -198,19 +198,13 @@ priv fn match_group(doc: Document, group: SelectorGroup, masks: Vec<Vec<u8>>) ->
     combined
 }
 
-/// Evaluate a compiled selector against a document, in document order.
-pub fn query_with(doc: Document, plan: Selector) -> Vec<u64> {
+priv fn evaluated(doc: Document, scope: u64, plan: Selector) -> Vec<u8> {
     let masks: Vec<Vec<u8>> = []
     for group in plan.groups {
-        let hits = match_group(doc, group, masks)
+        let hits = match_group(doc, scope, group, masks)
         masks.push(move hits)
     }
-    let result: Vec<u64> = []
-    let last = masks.len() - 1
-    for id in 1..doc.nodes.len() {
-        if masks[last][id] != 0 { result.push(id) }
-    }
-    result
+    masks.pop() ?? []
 }
 
 /// Query with a CSS selector. Reuse compile_selector and query_with when

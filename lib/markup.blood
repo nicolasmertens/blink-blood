@@ -1,0 +1,105 @@
+// Port of the HTML path of MarkupFormatter, including entity masks.
+// Copyright (C) 2004, 2005, 2006, 2007, 2008, 2009, 2012 Apple Inc.
+// Copyright (C) 2009, 2010 Google Inc. All rights reserved.
+// See licenses/Blink.txt. Document traversal is specific to the static index.
+namespace blink
+
+priv fn markup_text(mut out: str, s: str, attribute: bool) fails { Limit } {
+    let i: u64 = 0
+    let from: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        let entity = if c == '&' { "&amp;" }
+            else if c == '<' { "&lt;" }
+            else if c == '>' { "&gt;" }
+            else if c == '"' && attribute { "&quot;" }
+            else if c == 0xc2 && peek(s, i + 1) == 0xa0 { "&nbsp;" }
+            else { "" }
+        if !entity.is_empty() {
+            if out.len() + (i - from) + entity.len() > 16777216 { fail Limit { kind: "markup" } }
+            out.push(s[from..i])
+            out.push(entity)
+            if c == 0xc2 { i += 1 }
+            from = i + 1
+        }
+        i += 1
+    }
+    if out.len() + (s.len() - from) > 16777216 { fail Limit { kind: "markup" } }
+    out.push(s[from..])
+}
+
+priv fn emit_open(doc: Document, id: u64, mut out: str) fails { Limit } {
+    out.push("<")
+    out.push(tag_name(doc, id))
+    for a in attributes(doc, id) {
+        out.push(" ")
+        out.push(a.name)
+        out.push("=\"")
+        markup_text(mut out, a.value, true)?
+        out.push("\"")
+    }
+    out.push(">")
+    if out.len() > 16777216 { fail Limit { kind: "markup" } }
+}
+
+priv fn emit_gap(doc: Document, id: u64, first: u64, end: u64, mut out: str) fails { Limit } {
+    if end <= first { return }
+    let n = tag_name(doc, id)
+    if doc.nodes[id].ns == 0 && (n == "style" || n == "script" || n == "xmp" || n == "iframe"
+            || n == "plaintext" || n == "noembed" || n == "noframes") {
+        if out.len() + (end - first) > 16777216 { fail Limit { kind: "markup" } }
+        out.push(doc.text[first..end])
+    } else {
+        markup_text(mut out, doc.text[first..end], false)?
+    }
+}
+
+// Walk the element interval and its intervening text without recursion.
+// An absent outer element means the whole document or fragment container.
+priv fn serialize(doc: Document, root: u64, outer: bool) -> str fails { Limit } {
+    if root >= doc.nodes.len() { return "" }
+    let out = ""
+    let id = root
+    let at = doc.nodes[id].first_byte.to_u64()
+    let entering = true
+    while true {
+        if entering {
+            let from = doc.nodes[id].first_byte.to_u64()
+            if from > at { emit_gap(doc, parent(doc, id), at, from, mut out)? }
+            at = from
+            if id != 0 && (outer || id != root) { emit_open(doc, id, mut out)? }
+            let child = first_child(doc, id)
+            if child != 0 {
+                id = child
+                continue
+            }
+        }
+        let end = if id == 0 { doc.text.len() } else { doc.nodes[id].last_byte.to_u64() }
+        emit_gap(doc, id, at, end, mut out)?
+        at = end
+        let n = tag_name(doc, id)
+        if id != 0 && (outer || id != root) && (doc.nodes[id].ns != 0 || !empty_tag(n)) {
+            out.push("</")
+            out.push(n)
+            out.push(">")
+            if out.len() > 16777216 { fail Limit { kind: "markup" } }
+        }
+        if id == root { break }
+        let next = next_sibling(doc, id)
+        entering = next != 0
+        id = if entering { next } else { parent(doc, id) }
+    }
+    out
+}
+
+/// Serialize the element and its contents, or all represented nodes for
+/// ID zero. Omitted nodes such as comments and doctypes are not recovered.
+/// Raw script and style contents remain raw. This does not sanitize HTML.
+pub fn outer_html(doc: Document, id: u64) -> str fails { Limit } {
+    serialize(doc, id, true)?
+}
+
+/// Serialize the represented children of one element, document or fragment.
+pub fn inner_html(doc: Document, id: u64) -> str fails { Limit } {
+    serialize(doc, id, false)?
+}

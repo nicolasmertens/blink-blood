@@ -33,3 +33,16 @@ test "selector case, escape, flags and invalid syntax" {
         assert q.is_err()
     }
 }
+
+test "element queries limit results and preserve external ancestors" {
+    let doc = parse("<main><ul><li class=x>One<li><a href=page>Here</a></ul></main><ul><li>Two</ul>")?
+    let list = query_first(doc, 0, compile_selector("ul")?)
+    assert list == 5
+    let scoped = compile_selector("main :scope > li")?
+    assert query_from(doc, list, scoped).len() == 2
+    let a = query_first(doc, list, compile_selector("ul > li a")?)
+    assert closest(doc, a, compile_selector("li:has(a)")?) == 7
+    assert closest(doc, a, compile_selector(":scope")?) == a
+    assert matches(doc, a, compile_selector("li + li :scope[href]")?)
+    assert query_from(doc, list, compile_selector(":scope")?).is_empty()
+}

@@ -46,6 +46,8 @@ priv fn project(req: Request) -> str fails { blink.Limit } {
     let doc = if req.context.is_empty() { blink.parse(req.input)? }
               else { blink.parse_fragment(req.input, req.context)? }
     if req.op == "controls" { return std.json.encode(blink.controls(doc)?) }
+    if req.op == "inner" { return std.json.encode(blink.inner_html(doc, req.id)?) }
+    if req.op == "outer" { return std.json.encode(blink.outer_html(doc, req.id)?) }
     if req.op == "tables" { return std.json.encode(blink.tables(doc)?) }
     if req.op == "dom" { return mixed(doc) }
     if req.op == "images" { return std.json.encode(blink.images(doc, viewport(req))?) }
@@ -54,8 +56,8 @@ priv fn project(req: Request) -> str fails { blink.Limit } {
     if req.op == "snapshot" { return std.json.encode(blink.snapshot(doc)?) }
     if req.op == "text" { return std.json.encode(blink.reading_text(doc)?) }
     if req.op == "links" { return std.json.encode(blink.links(doc)?) }
-    if req.op == "query" || req.op == "ids" {
-        let found = blink.query(doc, req.selector) catch {
+    if req.op == "query" || req.op == "ids" || req.op == "matches" || req.op == "closest" || req.op == "first" {
+        let plan = blink.compile_selector(req.selector) catch {
             blink.SelectorError { kind, token } => {
                 let error = r#"{"error":"selector","kind":"# .concat(std.json.encode(kind))
                 error.push(r#","token":"#)
@@ -64,6 +66,10 @@ priv fn project(req: Request) -> str fails { blink.Limit } {
                 return error
             }
         }
+        if req.op == "first" { return std.json.encode(blink.query_first(doc, req.id, plan)) }
+        if req.op == "matches" { return std.json.encode(blink.matches(doc, req.id, plan)) }
+        if req.op == "closest" { return std.json.encode(blink.closest(doc, req.id, plan)) }
+        let found = blink.query_from(doc, req.id, plan)
         if req.op == "ids" { return std.json.encode(found) }
         return rows(doc, found)
     }
