@@ -49,3 +49,24 @@ test "bounded nesting" {
     let status = try { parse("<div>".repeat(512))? }
     assert status.is_err()
 }
+
+test "foreign content reenters HTML at integration points" {
+    let doc = parse("<svg viewbox='0 0 1 1'><lineargradient/><foreignobject><b>Hello</b></foreignobject><![CDATA[<&amp;]]></svg>")?
+    assert has_foreign_content(doc)
+    assert tag_name(doc, 5) == "linearGradient"
+    assert tag_name(doc, 6) == "foreignObject"
+    assert parent(doc, 7) == 6
+    assert attributes(doc, 4)[0].name == "viewBox"
+    assert text_content(doc, 4) == "Hello<&amp;"
+}
+
+test "repeat html attributes, preformatted text, ruby and framesets" {
+    let doc = parse("<html lang=nl><html lang=en dir=ltr><pre>&#10;X</pre><ruby>文<rt>字<rt>語</ruby>")?
+    assert attr(doc, 1, "lang") == .Some("nl")
+    assert attr(doc, 1, "dir") == .Some("ltr")
+    assert text_content(doc, 4) == "X"
+    assert parent(doc, 7) == 5
+    let frames = parse("<frameset><frame></frameset>")?
+    assert tag_name(frames, 3) == "frameset"
+    assert tag_name(frames, 4) == "frame"
+}

@@ -62,7 +62,8 @@ priv fn in_scope(t: Tree, wanted: str) -> u64 {
     let i = t.top
     while i > t.body && i > 1 {
         let n = tag_name(t.doc, i)
-        if n == wanted { return i }
+        if wanted != "table" && t.doc.nodes[i].ns != 0 && (integration(t.doc, i) || n == "annotation-xml") { return 0 }
+        if n == wanted && t.doc.nodes[i].ns == 0 { return i }
         if wanted == "li" && (n == "ul" || n == "ol") { return 0 }
         if (wanted == "dd" || wanted == "dt") && n == "dl" { return 0 }
         if wanted == "p" && (n == "button" || n == "th" || n == "td") { return 0 }
@@ -113,6 +114,22 @@ priv fn in_body(mut t: Tree, name: str) -> bool fails { Limit } {
             || name == "colgroup" || name == "col" || name == "caption" {
         return table_start(mut t, name)?
     }
+    if name == "frame" { return false }
+    if name == "rb" || name == "rtc" || name == "rt" || name == "rp" {
+        close_ruby(mut t, name)
+    }
+    if name == "select" && in_scope(t, "select") != 0 {
+        close_named(mut t, "select")
+        return false
+    }
+    if name == "input" && in_scope(t, "select") != 0 {
+        let top = tag_name(t.doc, t.top)
+        if top == "select" || top == "option" || top == "optgroup" { close_named(mut t, "select") }
+    }
+    if name == "hr" && in_scope(t, "select") != 0 {
+        close_named(mut t, "option")
+        close_named(mut t, "optgroup")
+    }
     if name == "li" {
         close_named(mut t, "li")
     } else if name == "dd" || name == "dt" {
@@ -126,7 +143,7 @@ priv fn in_body(mut t: Tree, name: str) -> bool fails { Limit } {
         if tag_name(t.doc, t.top) == "option" { close_element(mut t) }
         if name == "optgroup" && tag_name(t.doc, t.top) == "optgroup" { close_element(mut t) }
     }
-    if breaks_paragraph(name) { close_named(mut t, "p") }
+    if (name != "table" || t.standards) && breaks_paragraph(name) { close_named(mut t, "p") }
     if heading(name) && heading(tag_name(t.doc, t.top)) { close_element(mut t) }
     true
 }
@@ -135,10 +152,14 @@ priv fn start_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
     let n = t.doc.attrs.len() - tag.base
     let name = tag.name
     if name == "html" {
-        if t.top != 0 { return false }
+        if t.top != 0 {
+            merge_tag(mut t, 1, tag.base)?
+            return true
+        }
         open_element(mut t, name, tag.base, n)?
         return true
     }
+    if t.frames || name == "frameset" { return start_frames(mut t, tag)? }
     if name == "head" {
         if t.head != 0 { return false }
         ensure_html(mut t)?
@@ -147,12 +168,17 @@ priv fn start_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
         return true
     }
     if name == "body" {
-        if t.body != 0 { return false }
+        t.frames_ok = false
+        if t.body != 0 {
+            merge_tag(mut t, t.body, tag.base)?
+            return true
+        }
         finish_head(mut t)?
         open_element(mut t, name, tag.base, n)?
         t.body = t.top
         return true
     }
+    if t.frames_ok && blocks_frameset(t, name, tag.base) { t.frames_ok = false }
     if t.body == 0 && head_tag(name) {
         ensure_head(mut t)?
         if t.top == 1 {
@@ -164,7 +190,10 @@ priv fn start_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
         if !in_body(mut t, name)? { return false }
     }
     if name == "script" { t.doc.scripts = true }
-    if name == "svg" || name == "math" { t.doc.foreign = true }
+    if name == "svg" || name == "math" {
+        insert_foreign(mut t, tag, if name == "svg" { SVG } else { MATH })?
+        return true
+    }
     if name == "image" {
         open_element(mut t, "img", tag.base, n)?
         close_element(mut t)
@@ -174,7 +203,7 @@ priv fn start_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
     if name == "template" {
         t.templates = 1
         close_element(mut t)
-    } else if empty_tag(name) || (tag.slash && (name == "svg" || name == "math")) {
+    } else if empty_tag(name) {
         close_element(mut t)
     }
     t.skip_lf = name == "pre" || name == "listing" || name == "textarea"
@@ -182,6 +211,12 @@ priv fn start_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
 }
 
 priv fn end_tag(mut t: Tree, name: str) fails { Limit } {
+    if t.frames {
+        if (name == "frameset" || name == "noframes") && tag_name(t.doc, t.top) == name {
+            close_element(mut t)
+        }
+        return
+    }
     if name == "head" && t.body == 0 {
         finish_head(mut t)?
         return

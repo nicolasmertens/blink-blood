@@ -12,6 +12,7 @@ priv struct Node {
     last_byte: u32 = 0
     base: u32 = 0
     count: u32 = 0
+    ns: u8 = 0
 }
 
 pub struct Document {
@@ -79,6 +80,9 @@ priv struct Tree {
     body: u64 = 0
     templates: u64 = 0
     skip_lf: bool = false
+    frames: bool = false
+    frames_ok: bool = true
+    standards: bool = false
 }
 
 priv fn open_element(mut t: Tree, name: str, base: u64, n: u64) fails { Limit } {

@@ -4,6 +4,23 @@ namespace blink
 
 priv fn append_data(mut t: Tree, value: str, raw: bool, references: bool) fails { Limit } {
     if t.templates != 0 || value.is_empty() { return }
+    if !raw && !foreign_text(t) && value.contains("\x00") {
+        let clean = value.replace("\x00", "")
+        append_data(mut t, clean, raw, references)?
+        return
+    }
+    if references && (t.skip_lf || t.body == 0 || t.frames) && value.contains("&") {
+        let decoded = decode(value, false)
+        append_data(mut t, decoded, raw, false)?
+        return
+    }
+    if t.frames && !raw {
+        for i in 0..value.len() {
+            let b = value.byte(i)
+            if b < 128 && space(b) { std.text.push_byte(mut t.doc.text, b) }
+        }
+        return
+    }
     let from: u64 = 0
     if t.body == 0 && !raw {
         let first = skip_space(value, 0)
@@ -17,9 +34,17 @@ priv fn append_data(mut t: Tree, value: str, raw: bool, references: bool) fails 
         if value.byte(from) == 10 { from += 1 }
     }
     let text = value[from..]
+    if t.frames_ok && t.body != 0 && skip_space(text, 0) != text.len() {
+        for c in text.chars() {
+            if c != 0 && c != 0xfffd && (c > 127 || !space(c.to_u8())) {
+                t.frames_ok = false
+                break
+            }
+        }
+    }
     if text.contains("\x00") {
         let copy = text.clone()
-        let repaired = copy.replace("\x00", if raw { "�" } else { "" })
+        let repaired = copy.replace("\x00", if raw || foreign_text(t) { "�" } else { "" })
         if references { decode_into(repaired, false, mut t.doc.text) }
         else { t.doc.text.push(repaired) }
     } else if references {
@@ -37,6 +62,7 @@ priv fn emit_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
         }
         return !tag.closing && is_raw(tag.name)
     }
+    if foreign_tag(mut t, tag)? { return false }
     if tag.closing {
         end_tag(mut t, tag.name)?
         return false
@@ -61,8 +87,15 @@ priv fn parse_normalized(s: str) -> Document fails { Limit } {
         let opening = s.byte(pos) == '<' && pos + 1 < s.len()
         if opening {
             let c = s.byte(pos + 1)
+            if c == '!' && s.matches_at(pos, "<![CDATA[") && foreign_text(t) && t.templates == 0 {
+                cdata(mut t, s, mut pos)
+                continue
+            }
             if c == '!' || c == '?' || (c == '/' && pos + 2 < s.len() && !alpha(s.byte(pos + 2))) {
                 t.skip_lf = false
+                if t.top == 0 && pos + 14 < s.len() && std.bytes.eq_ignore_ascii_case(s, pos, pos + 14, "<!doctype html") {
+                    t.standards = true
+                }
                 pos = after_markup(s, pos)
                 continue
             }

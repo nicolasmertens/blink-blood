@@ -1,0 +1,84 @@
+// Additional insertion modes from Blink html_tree_builder.cc.
+// Copyright (C) 2010 Google, Inc. All Rights Reserved.
+// Copyright (C) 2011, 2014 Apple Inc. All rights reserved. See licenses/Blink.txt.
+namespace blink
+
+// Repeated html and body tags contribute only keys that were absent.
+// Reuse the new tag's tail for the combined list. Bound all appended copies.
+priv fn merge_tag(mut t: Tree, id: u64, base: u64) fails { Limit } {
+    if t.doc.attrs.len() == base { return }
+    let old = t.doc.nodes[id].base.to_u64()
+    let count = t.doc.nodes[id].count.to_u64()
+    let additions: Vec<Attribute> = []
+    for i in base..t.doc.attrs.len() {
+        let duplicate = for k in old..old + count {
+            if t.doc.attrs[k].name == t.doc.attrs[i].name { break true }
+        } else { false }
+        if !duplicate { additions.push(t.doc.attrs[i].clone()) }
+    }
+    t.doc.attrs.truncate(base)
+    if additions.is_empty() { return }
+    if count + additions.len() > 256 || base + count + additions.len() > 524288 {
+        fail Limit { kind: "attributes" }
+    }
+    for k in old..old + count {
+        let copy = t.doc.attrs[k].clone()
+        t.doc.attrs.push(move copy)
+    }
+    for entry in additions { t.doc.attrs.push(entry.clone()) }
+    t.doc.nodes[id].base = base.to_u32()
+    t.doc.nodes[id].count = (count + additions.len()).to_u32()
+}
+
+priv fn blocks_frameset(t: Tree, name: str, base: u64) -> bool {
+    if name == "input" {
+        for i in base..t.doc.attrs.len() {
+            if t.doc.attrs[i].name == "type" && std.text.eq_ignore_ascii_case(t.doc.attrs[i].value, "hidden") {
+                return false
+            }
+        }
+        return true
+    }
+    name == "li" || name == "dd" || name == "dt" || name == "button" || name == "listing"
+        || name == "pre" || name == "applet" || name == "object" || name == "marquee"
+        || name == "table" || name == "area" || name == "br" || name == "embed"
+        || name == "img" || name == "image" || name == "keygen" || name == "wbr"
+        || name == "hr" || name == "textarea" || name == "iframe" || name == "xmp"
+        || name == "select" || name == "template"
+}
+
+priv fn start_frames(mut t: Tree, tag: Tag) -> bool fails { Limit } {
+    if !t.frames {
+        if tag.name != "frameset" || !t.frames_ok { return false }
+        finish_head(mut t)?
+        if t.body != 0 {
+            let from = t.doc.nodes[t.body].first_byte.to_u64()
+            let prefix = t.doc.text[..from].clone()
+            t.doc.text = move prefix
+            t.doc.nodes.truncate(t.body)
+            t.doc.nodes[1].last = t.head.to_u32()
+            t.doc.foreign = false
+        }
+        t.frames = true
+        t.body = t.doc.nodes.len()
+    } else if tag.name != "noframes" && (t.top == 1 || (tag.name != "frame" && tag.name != "frameset")) {
+        return false
+    }
+    let size = t.doc.attrs.len() - tag.base
+    open_element(mut t, tag.name, tag.base, size)?
+    if tag.name == "frame" { close_element(mut t) }
+    true
+}
+
+priv fn implied_end(tag: str) -> bool {
+    tag == "dd" || tag == "dt" || tag == "li" || tag == "optgroup" || tag == "option"
+        || tag == "p" || tag == "rb" || tag == "rp" || tag == "rt" || tag == "rtc"
+}
+
+priv fn close_ruby(mut t: Tree, name: str) {
+    if in_scope(t, "ruby") == 0 { return }
+    while implied_end(tag_name(t.doc, t.top)) {
+        if (name == "rt" || name == "rp") && tag_name(t.doc, t.top) == "rtc" { break }
+        close_element(mut t)
+    }
+}

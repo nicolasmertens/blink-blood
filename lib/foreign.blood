@@ -1,0 +1,107 @@
+// Ported from Blink html_tree_builder.{cc,h} and html_element_stack.cc.
+// Copyright (C) 2010 Google, Inc. All Rights Reserved.
+// Copyright (C) 2011, 2014 Apple Inc. All rights reserved. See licenses/Blink.txt.
+namespace blink
+
+priv const SVG: u8 = 1
+priv const MATH: u8 = 2
+
+priv fn math_text(name: str) -> bool {
+    name == "mi" || name == "mo" || name == "mn" || name == "ms" || name == "mtext"
+}
+
+priv fn integration(doc: Document, id: u64) -> bool {
+    let n = tag_name(doc, id)
+    if doc.nodes[id].ns == SVG { return n == "foreignObject" || n == "desc" || n == "title" }
+    if doc.nodes[id].ns == MATH {
+        if math_text(n) { return true }
+        if n == "annotation-xml" {
+            if attr(doc, id, "encoding") is .Some(enc) {
+                return std.text.eq_ignore_ascii_case(enc, "text/html")
+                    || std.text.eq_ignore_ascii_case(enc, "application/xhtml+xml")
+            }
+        }
+    }
+    false
+}
+
+priv fn foreign_text(t: Tree) -> bool {
+    t.doc.nodes[t.top].ns != 0 && !integration(t.doc, t.top)
+}
+
+priv fn breakout(t: Tree, tag: Tag) -> bool {
+    let n = tag.name
+    if n == "font" {
+        for k in tag.base..t.doc.attrs.len() {
+            let key = t.doc.attrs[k].name
+            if key == "color" || key == "face" || key == "size" { return true }
+        }
+    }
+    n == "b" || n == "big" || n == "blockquote" || n == "body" || n == "br" || n == "center"
+        || n == "code" || n == "dd" || n == "div" || n == "dl" || n == "dt" || n == "em"
+        || n == "embed" || heading(n) || n == "head" || n == "hr" || n == "i" || n == "img"
+        || n == "li" || n == "listing" || n == "menu" || n == "meta" || n == "nobr"
+        || n == "ol" || n == "p" || n == "pre" || n == "ruby" || n == "s" || n == "small"
+        || n == "span" || n == "strong" || n == "strike" || n == "sub" || n == "sup"
+        || n == "table" || n == "tt" || n == "u" || n == "ul" || n == "var"
+}
+
+priv fn insert_foreign(mut t: Tree, tag: Tag, ns: u8) fails { Limit } {
+    t.doc.foreign = true
+    if tag.name == "script" { t.doc.scripts = true }
+    let name = if ns == SVG { svg_tag(tag.name) } else { tag.name.clone() }
+    let n = t.doc.attrs.len() - tag.base
+    for i in tag.base..t.doc.attrs.len() {
+        if ns == SVG {
+            let key = svg_attribute(t.doc.attrs[i].name)
+            t.doc.attrs[i].name = move key
+        } else if t.doc.attrs[i].name == "definitionurl" {
+            t.doc.attrs[i].name = "definitionURL"
+        }
+    }
+    open_element(mut t, name, tag.base, n)?
+    t.doc.nodes[t.top].ns = ns
+    if tag.slash { close_element(mut t) }
+}
+
+// True means the token was consumed. Otherwise reprocess it as HTML.
+priv fn foreign_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
+    let ns = t.doc.nodes[t.top].ns
+    if ns == 0 { return false }
+    if tag.closing {
+        if tag.name == "p" || tag.name == "br" {
+            while foreign_text(t) { close_element(mut t) }
+            return false
+        }
+        let i = t.top
+        while t.doc.nodes[i].ns != 0 {
+            if std.text.eq_ignore_ascii_case(tag_name(t.doc, i), tag.name) {
+                close_through(mut t, i)
+                return true
+            }
+            i = parent(t.doc, i)
+        }
+        return false
+    }
+    if ns == MATH && tag_name(t.doc, t.top) == "annotation-xml" && tag.name == "svg" { return false }
+    if integration(t.doc, t.top) {
+        let special = ns == MATH && math_text(tag_name(t.doc, t.top))
+            && (tag.name == "mglyph" || tag.name == "malignmark")
+        if !special { return false }
+    }
+    if breakout(t, tag) {
+        while foreign_text(t) { close_element(mut t) }
+        return false
+    }
+    insert_foreign(mut t, tag, ns)?
+    true
+}
+
+priv fn cdata(mut t: Tree, s: str, mut pos: u64) {
+    let first = pos + 9
+    let end = std.bytes.find(s, first, s.len(), "]]>")
+    let literal = s[first..end].clone()
+    let cleaned = replace_null(literal)
+    t.doc.text.push(cleaned)
+    pos = if end == s.len() { end } else { end + 3 }
+}

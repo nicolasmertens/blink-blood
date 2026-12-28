@@ -58,3 +58,13 @@ The optional comparison reads public input fields from
 [html5lib-tests](https://github.com/html5lib/html5lib-tests/tree/9329e64694e7835d0dcff9811e22856ef6ad16f9/tree-construction).
 It does not vendor that suite or execute its scripts. The expected results
 come directly from the pinned Chromium, with scripting off.
+
+## Foreign content
+
+`lib/foreign.blood` uses the HTML integration points, MathML text integration
+points, breakout check and element name adjustments from
+`html_tree_builder.{cc,h}` and `html_element_stack.cc`. The two SVG JSON5
+files provide spelling tables. `tools/svg_names.py` reproduces them, including
+the additional names in Blink's case-adjustment code. MathML uses
+`definitionURL`. This is HTML syntax with foreign islands, not XML parsing,
+graphics rendering or an implementation of the SVG DOM.
