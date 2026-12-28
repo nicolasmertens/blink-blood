@@ -1,0 +1,129 @@
+// Static port of TreeOrderedMap ID lookup and the SelectorQuery ID path.
+// Copyright (C) 2004-2010 Apple Inc. All rights reserved.
+// Copyright (C) 2011, 2013 Apple Inc. All rights reserved.
+// Copyright (C) 2014 Samsung Electronics. All rights reserved.
+// See licenses/Blink.txt. No mutation tracking is needed on a frozen tree.
+namespace blink
+
+@derive(Copy)
+priv struct IdSlot {
+    element: u32
+    next: u32
+}
+
+priv struct IdIndex {
+    keys: std.Map<str, u64>
+    entries: Vec<IdSlot>
+}
+
+/// Add a lookup index to an existing document. Optional and idempotent.
+/// Duplicated IDs form a list in document order. Build backwards so that
+/// the first occurrence becomes the head even after HTML tree repair.
+pub fn index_ids(mut doc: Document) {
+    if doc.index.is_some() { return }
+    let index = IdIndex { keys: std.Map.new<str, u64>(), entries: [IdSlot { element: 0, next: 0 }] }
+    let i = count(doc)
+    while i != 0 {
+        if attr(doc, i, "id") is .Some(key) {
+            if !key.is_empty() {
+                let next = index.keys.lookup_str(key) ?? 0
+                index.keys.insert_str_view(key, index.entries.len())
+                index.entries.push(IdSlot { element: i.to_u32(), next: next.to_u32() })
+            }
+        }
+        i -= 1
+    }
+    doc.index = .Some(move index)
+}
+
+/// The first element with this exact ID, or zero. ID lookup itself is
+/// case sensitive even when CSS uses quirks-mode matching.
+pub fn element_by_id(doc: Document, key: str) -> u64 {
+    if key.is_empty() { return 0 }
+    if doc.index is .Some(index) {
+        let slot = index.keys.lookup_str(key) ?? 0
+        return index.entries[slot].element.to_u64()
+    }
+    for id in 1..doc.nodes.len() {
+        if attr(doc, id, "id") is .Some(value) {
+            if value == key { return id }
+        }
+    }
+    0
+}
+
+priv fn anchor_value(step: Step) -> view str from { step } {
+    for f in step.filters {
+        if f.kind == "id" { return f.value }
+        if f.kind == "attr" && f.op == "=" && f.flag != "i" && std.text.eq_ignore_ascii_case(f.name, "id") {
+            return f.value
+        }
+    }
+    ""
+}
+
+priv fn hit_step(doc: Document, scope: u64, id: u64, step: Step) -> bool {
+    for f in step.filters {
+        if !match_one(doc, scope, id, f, []) { return false }
+    }
+    true
+}
+
+// Scope limits the answers, never the ancestors allowed to participate.
+// An ID can identify the subject itself or the root of a smaller search.
+// For overlapping duplicate-ID subtrees, use the general matcher to avoid
+// repeated visits, duplicate results and quadratic work.
+priv fn anchored(doc: Document, index: IdIndex, root: u64, scope: u64, stop: u64,
+        plan: Selector, first: bool) -> Option<Vec<u64>> {
+    if !doc.standards || plan.groups.len() != 1 || plan.groups[0].choices.len() != 1 { return .None }
+    let chain = plan.groups[0].choices[0]
+    if chain.steps.is_empty() || chain.steps.len() > 2 { return .None }
+    for step in chain.steps {
+        if !independent_step(step) { return .None }
+    }
+    let step = chain.steps[0]
+    let key = anchor_value(step)
+    if key.is_empty() { return .None }
+    let slot = index.keys.lookup_str(key) ?? 0
+    let out: Vec<u64> = []
+    if chain.steps.len() == 1 {
+        while slot != 0 {
+            let item = index.entries[slot]
+            let id = item.element.to_u64()
+            if id >= stop { break }
+            if id > root && hit_step(doc, scope, id, step) {
+                out.push(id)
+                if first { break }
+            }
+            slot = item.next.to_u64()
+        }
+        return .Some(move out)
+    }
+    if slot == 0 { return .Some(move out) }
+    if index.entries[slot].next != 0 { return .None }
+    let child = chain.steps[1]
+    if child.axis != '>' && child.axis != ' ' { return .None }
+    let anchor = index.entries[slot].element.to_u64()
+    if !hit_step(doc, scope, anchor, step) { return .Some(move out) }
+    let last = subtree_end(doc, anchor)
+    if child.axis == '>' {
+        let id = first_child(doc, anchor)
+        while id != 0 && id < stop {
+            if id > root && hit_step(doc, scope, id, child) {
+                out.push(id)
+                if first { break }
+            }
+            id = next_sibling(doc, id)
+        }
+    } else {
+        let id = if anchor > root { anchor + 1 } else { root + 1 }
+        while id < last && id < stop {
+            if hit_step(doc, scope, id, child) {
+                out.push(id)
+                if first { break }
+            }
+            id += 1
+        }
+    }
+    .Some(move out)
+}

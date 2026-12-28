@@ -12,6 +12,7 @@ archive=build/tree.tar.gz
 python3 tools/upstream.py --corpus "$archive" --wpt
 node tests/protocol.mjs
 node tests/session.mjs
+node tests/ids.mjs
 node tests/bytes.mjs
 node tests/entities.mjs
 node tests/tokens.mjs "$archive"

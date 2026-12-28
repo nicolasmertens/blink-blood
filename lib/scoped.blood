@@ -12,7 +12,11 @@ priv fn local_match(plan: Selector) -> bool {
     if plan.groups.len() != 1 || plan.groups[0].choices.len() != 1 { return false }
     let chain = plan.groups[0].choices[0]
     if chain.steps.len() != 1 { return false }
-    for f in chain.steps[0].filters {
+    independent_step(chain.steps[0])
+}
+
+priv fn independent_step(step: Step) -> bool {
+    for f in step.filters {
         if f.group > 0 || state_pseudo(f.kind) || f.kind.starts_with("nth-")
                 || f.kind.ends_with("of-type") { return false }
     }
@@ -20,10 +24,7 @@ priv fn local_match(plan: Selector) -> bool {
 }
 
 priv fn match_compound(doc: Document, scope: u64, id: u64, plan: Selector) -> bool {
-    for f in plan.groups[0].choices[0].steps[0].filters {
-        if !match_one(doc, scope, id, f, []) { return false }
-    }
-    true
+    hit_step(doc, scope, id, plan.groups[0].choices[0].steps[0])
 }
 
 /// Element.matches, with the target element serving as :scope.
@@ -54,6 +55,9 @@ priv fn visit_matches(doc: Document, root: u64, plan: Selector, first: bool) -> 
     if root >= doc.nodes.len() { return out }
     let scope = if root == 0 { document_scope(doc) } else { root }
     let stop = if root == 0 { doc.nodes.len() } else { subtree_end(doc, root) }
+    if doc.index is .Some(index) {
+        if anchored(doc, index, root, scope, stop, plan, first) is .Some(ids) { return ids }
+    }
     let simple = local_match(plan)
     // A selector may reference ancestors and siblings outside the subtree.
     // Restrict results only, preserving those dependencies during matching.

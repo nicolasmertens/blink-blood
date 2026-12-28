@@ -23,6 +23,7 @@ pub struct Document {
     priv scripts: bool = false
     priv standards: bool = false
     priv fragment: bool = false
+    priv index: Option<IdIndex> = .None
 }
 
 /// Element IDs start at 1. Zero is the absent parent or sibling.

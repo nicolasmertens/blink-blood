@@ -44,6 +44,7 @@ priv fn run(req: Request) -> str {
         "first" => document(req, input)
         "closest" => document(req, input)
         "matches" => document(req, input)
+        "byid" => document(req, input)
         "query" => document(req, input)
         "ids" => document(req, input)
         "srcset" => image(req, input)
@@ -108,7 +109,7 @@ priv fn batch(held: bool) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError,
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        std.sys.Stdio.write_out("reader [snapshot|styled|styles|text|links|controls|tables|tree|dom|tokens|decode|attribute|css|length|media|sizes|srcset|images] < input\nreader query|ids|first [ID] SELECTOR < page.html\nreader closest|matches ID SELECTOR < page.html\nreader inner|outer|innertext [ID] < page.html\nreader saved [CHARSET] < file.html\nreader batch|session < requests.jsonl\n")?
+        std.sys.Stdio.write_out("reader [snapshot|styled|styles|text|links|controls|tables|tree|dom|tokens|decode|attribute|css|length|media|sizes|srcset|images] < input\nreader byid KEY < page.html\nreader query|ids|first [ID] SELECTOR < page.html\nreader closest|matches ID SELECTOR < page.html\nreader inner|outer|innertext [ID] < page.html\nreader saved [CHARSET] < file.html\nreader batch|session < requests.jsonl\n")?
         return 0
     }
     if args.len() == 1 && args[0] == "--version" {
@@ -133,9 +134,9 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
         return 0
     }
     let relative = op == "closest" || op == "matches"
-    let query = op == "query" || op == "ids" || op == "first" || relative
+    let query = op == "byid" || op == "query" || op == "ids" || op == "first" || relative
     let markup = op == "inner" || op == "outer" || op == "innertext"
-    let provided = (query && args.len() == 3) || (markup && args.len() == 2)
+    let provided = (query && op != "byid" && args.len() == 3) || (markup && args.len() == 2)
     if (relative && !provided) || (query && !provided && args.len() != 2)
             || (!query && !provided && args.len() > 1) {
         std.sys.Stdio.write_out("{\"error\":\"arguments\"}\n")?

@@ -38,7 +38,8 @@ accept a numeric `id`. The default is zero.
 | `tree` | HTML | Array of `id`, `parent`, `tag`, `attributes`, `text` |
 | `dom` | HTML | Ordered `children` and `elements` with namespaces |
 | `query`, `ids` | HTML, `selector`, optional `id` | Rows like `tree`, or just element IDs |
-| `first` | Same | First matching descendant or zero |
+| `byid` | HTML, literal ID in `selector` | First element with that exact ID or zero |
+| `first` | HTML, `selector`, optional `id` | First matching descendant or zero |
 | `matches`, `closest` | HTML, `id`, `selector` | Boolean or inclusive nearest ancestor ID, zero if absent |
 | `outer`, `inner` | HTML, optional `id` | HTML string of the retained element or its children |
 | `images` | HTML, viewport | One selected source per HTML `img` |
@@ -50,7 +51,7 @@ accept a numeric `id`. The default is zero.
 | `sizes` | HTML sizes attribute, viewport | Source size |
 | `srcset` | Candidate list and slot parameters | Best image candidate |
 
-In single-request mode use `reader query [ID] SELECTOR`, `reader ids [ID]
+In single-request mode use `reader byid KEY`, `reader query [ID] SELECTOR`, `reader ids [ID]
 SELECTOR`, `reader first [ID] SELECTOR`, `reader matches ID SELECTOR`,
 `reader closest ID SELECTOR` or `reader inner|outer|innertext [ID]`. Quote the
 selector in a shell. Use batch mode to specify other optional fields.
@@ -75,7 +76,8 @@ An empty session returns `{"error":"empty"}` for a page query. A failed
 load or malformed JSON clears the session. A selector error leaves it intact.
 Use batch mode for independent text, token, sizing and CSS operations.
 Session mode reuses the parsed tree. It recomputes styles and selector
-matches on demand. Process exit releases the retained document.
+matches on demand. A session adds the optional ID index at load time.
+Process exit releases the retained document.
 
 ## Document model
 
@@ -118,6 +120,17 @@ if id != 0 {
   follow HTML syntax. Raw script and style contents stay raw. Doctypes,
   processing instructions, comments, shadow roots and nested template contents
   are absent from this tree. Serialization cannot recover the input bytes.
+
+## Element IDs and repeated lookups
+
+`element_by_id(doc, key)` follows `getElementById` and returns the first
+exact, nonempty ID in document order or zero. The literal key can include
+spaces and punctuation. This lookup remains case sensitive in quirks mode.
+For repeated queries use `index_ids(mut doc)` after parsing. The index is
+optional and calling this twice on the same document is harmless. It speeds
+up simple ID, exact ID attribute and ID-anchored child or descendant queries.
+Other selectors, quirks mode and ambiguous nested matches use the general
+engine. An indexed page can require extra memory in proportion to its IDs.
 
 ## Selectors
 

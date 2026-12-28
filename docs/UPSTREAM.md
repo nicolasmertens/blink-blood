@@ -259,3 +259,13 @@ Whitespace and case handling use a subset of
 The two [pinned WPT resources](text.sha256) supply the getter examples and
 style rules. Tests read string literals as data and do not execute external
 test scripts. The WPT resources are fetched locally and excluded from Git.
+
+## ID lookup
+
+The optional index in `lib/id_index.blood` adapts first and ordered
+duplicate matches from `dom/tree_ordered_map.cc/h`. Reverse insertion into
+a list per nonempty ID preserves final tree order without invalidation or
+mutation hooks. The ID fast path of `css/selector_query.cc` narrows a search
+to the matching element or its subtree. The reader limits this optimization
+to independent compounds and simple child or descendant relationships,
+and keeps the general path for nested duplicate IDs and quirks mode.

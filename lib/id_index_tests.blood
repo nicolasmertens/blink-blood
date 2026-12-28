@@ -1,0 +1,32 @@
+namespace blink
+
+test "duplicate IDs preserve tree order and nested searches stay unique" {
+    let doc = parse("<!doctype html><main id=x><a>A</a><p id=x><a>B</a></p></main>")?
+    assert element_by_id(doc, "x") == 4
+    index_ids(mut doc)
+    index_ids(mut doc)
+    assert element_by_id(doc, "x") == 4
+    let ids = query(doc, "#x")?
+    assert ids.len() == 2 && ids[0] == 4 && ids[1] == 6
+    let links = query(doc, "#x a")?
+    assert links.len() == 2 && links[0] == 5 && links[1] == 7
+    assert element_by_id(doc, "") == 0 && element_by_id(doc, "X") == 0
+}
+
+test "indexed descendants keep the scope and can use outside ancestors" {
+    let doc = parse("<!doctype html><main id=x><aside><b>A</b></aside><b>B</b></main>")?
+    index_ids(mut doc)
+    let all = compile_selector("#x b")?
+    let direct = compile_selector("[id=x] > b")?
+    assert query_first(doc, 5, all) == 6
+    assert query_first(doc, 5, direct) == 0
+    assert query_first(doc, 4, direct) == 7
+    assert query_first(doc, 6, all) == 0
+}
+
+test "CSS quirks folding is separate from case sensitive ID lookup" {
+    let doc = parse("<p id=Word>One")?
+    index_ids(mut doc)
+    assert element_by_id(doc, "Word") == 4 && element_by_id(doc, "word") == 0
+    assert query(doc, "#word")?.len() == 1
+}
