@@ -1,0 +1,37 @@
+namespace blink
+
+test "mixed dimensions and nested math functions" {
+    let v = Viewport { width: 600.0, height: 900.0 }
+    assert css_length("calc((100vw - 2*15px)/3)", v)? == .Some(190.0)
+    assert css_length("clamp(10px, min(80vw, 40em), 300px)", v)? == .Some(300.0)
+    assert css_length("calc(1px - 80vh)", v)? == .Some(0.0)
+    assert css_length("calc(10px * 10px)", v)?.is_none()
+    assert css_length("calc(10px / 0)", v)?.is_none()
+    assert css_length("10%", v)?.is_none()
+}
+
+test "screen query combines ranges, orientation, resolution and disjunction" {
+    let v = Viewport { width: 640.0, height: 640.0, dpr: 2.0 }
+    assert media_matches("screen and (orientation: portrait) and (resolution: 192dpi)", v)?
+    assert media_matches("(20em < width <= 40em)", v)?
+    assert !media_matches("not (unknown-feature)", v)?
+    assert media_matches("print, (width < 700px) and (aspect-ratio: 1/1)", v)?
+    assert !media_matches("not screen and (min-height: 640px)", v)?
+}
+
+test "auto uses fallback and experimental sizes require explicit selection" {
+    let source = "auto, (max-width: 700px) cover 50vw 25vh, 10em"
+    let one = source_size(source, Viewport { width: 600.0 })?
+    assert one.width == 160.0 && one.automatic
+    let two = source_size(source, Viewport { width: 600.0, height: 800.0, two_dimensional: true })?
+    assert two.width == 300.0 && two.height == 200.0 && two.fit == "cover"
+}
+
+test "picture chooses the first eligible source with a valid candidate" {
+    let doc = parse("<picture><source media='(min-width: 800px)' srcset='wide'><source type='text/plain' srcset='skip'><source srcset='s 240w, m 480w, l 960w' sizes='50vw'><img alt='view' src=fallback></picture>")?
+    let selected = images(doc, Viewport { width: 480.0, dpr: 2.0 })?
+    assert selected.len() == 1
+    assert selected[0].url == "m" && selected[0].source == 7
+    assert selected[0].id == 8 && selected[0].alt == "view"
+    assert images(doc, Viewport {})?[0].url == "wide"
+}

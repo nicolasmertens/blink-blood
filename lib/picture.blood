@@ -1,0 +1,94 @@
+// Port of the img/source attribute and picture selection paths from
+// html_preload_scanner.cc. No loads are initiated. See licenses/Blink.txt.
+// Copyright (C) 2008 Apple Inc. All Rights Reserved.
+// Copyright (C) 2009 Torch Mobile, Inc. http://www.torchmobile.com/
+// Copyright (C) 2010 Google Inc. All Rights Reserved.
+namespace blink
+
+@derive(std.Json)
+pub struct Picture {
+    pub id: u64
+    pub source: u64
+    pub alt: str
+    pub url: str
+    pub slot: SourceSize
+    pub density: Option<f64>
+}
+
+priv fn image_type(s: str) -> bool {
+    let end = std.bytes.find_byte(s, 0, s.len(), ';')
+    let t = std.text.ascii_lower_str(normalize_space(s[..end]))
+    t == "" || t == "image/webp" || t == "image/avif" || t == "image/jpeg" || t == "image/png"
+        || t == "image/svg+xml" || t == "image/gif" || t == "image/apng" || t == "image/bmp"
+        || t == "image/x-icon" || t == "image/vnd.microsoft.icon"
+}
+
+priv fn image_ratio(doc: Document, id: u64) -> f32 {
+    let width = field(doc, id, "width")
+    let height = field(doc, id, "height")
+    let w = positive_size(width, 0, width.len())
+    let h = positive_size(height, 0, height.len())
+    if w <= 0 || h <= 0 { return 0.0 }
+    w.to_f32() / h.to_f32()
+}
+
+priv fn resolve_source(doc: Document, id: u64, v: Viewport) -> Picture fails { Limit } {
+    let size = source_size(field(doc, id, "sizes"), v)?
+    let img = html_element(doc, id, "img")
+    let options = ImageOptions {
+        width: size.width
+        height: size.height
+        fit: size.fit.clone()
+        ratio: if img && v.two_dimensional { image_ratio(doc, id) } else { 0.0 }
+        dpr: v.dpr.to_f32()
+    }
+    let src = if img { field(doc, id, "src") } else { "" }
+    let best = choose_image(src, field(doc, id, "srcset"), options)?
+    let density: Option<f64> = if best.density.is_finite() { .Some(best.density.to_f64()) } else { .None }
+    Picture { id, source: id, alt: "", url: move best.url, slot: move size, density }
+}
+
+/// List document-order img elements and their selected source. A source
+/// element is eligible only inside the same picture and before the image.
+/// The format list is a static screen profile. No image bytes are fetched.
+pub fn images(doc: Document, v: Viewport) -> Vec<Picture> fails { Limit } {
+    check_view(v)?
+    let results: Vec<Picture> = []
+    let size: u64 = 0
+    let probes: u64 = 0
+    for id in 1..doc.nodes.len() {
+        if !html_element(doc, id, "img") { continue }
+        let up = parent(doc, id)
+        let chosen_id = id
+        let hit: Option<Picture> = .None
+        if html_element(doc, up, "picture") {
+            let item = first_child(doc, up)
+            while item != 0 && item < id {
+                probes += 1
+                if probes > 262144 { fail Limit { kind: "sources" } }
+                if html_element(doc, item, "source") && attr(doc, item, "srcset").is_some()
+                        && image_type(field(doc, item, "type"))
+                        && media_matches(field(doc, item, "media"), v)? {
+                    let pick = resolve_source(doc, item, v)?
+                    if !pick.url.is_empty() {
+                        chosen_id = item
+                        hit = .Some(move pick)
+                        break
+                    }
+                }
+                item = next_sibling(doc, item)
+            }
+        }
+        let selected = match move hit {
+            .Some(pic) => pic
+            .None => resolve_source(doc, id, v)?
+        }
+        selected.id = id
+        selected.source = chosen_id
+        selected.alt = field(doc, id, "alt")
+        size += selected.url.len() + selected.alt.len()
+        if size > 16777216 || results.len() >= 32768 { fail Limit { kind: "images" } }
+        results.push(move selected)
+    }
+    results
+}

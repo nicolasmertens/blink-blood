@@ -1,0 +1,205 @@
+// Port of SizesMathFunctionParser and SizesAttributeParser.
+// Copyright 2014 The Chromium Authors. See licenses/Chromium.txt.
+namespace blink
+
+/// A horizontal screen with caller-supplied metrics. No environmental
+/// information is read by the library. Lengths are in CSS pixels.
+@derive(Copy)
+pub struct Viewport {
+    pub width: f64 = 1024.0
+    pub height: f64 = 768.0
+    pub em: f64 = 16.0
+    pub dpr: f64 = 1.0
+    pub dark: bool = false
+    pub two_dimensional: bool = false
+}
+
+priv fn check_view(v: Viewport) fails { Limit } {
+    if !v.width.to_f32().is_finite() || v.width < 0.0 || !v.height.to_f32().is_finite() || v.height < 0.0
+            || !v.em.to_f32().is_finite() || v.em <= 0.0 || !v.dpr.to_f32().is_finite() || v.dpr <= 0.0 {
+        fail Limit { kind: "viewport" }
+    }
+}
+
+priv fn unit_factor(unit: str, v: Viewport) -> f64 {
+    match unit {
+        "px" => 1.0
+        "in" => 96.0
+        "cm" => 96.0 / 2.54
+        "mm" => 96.0 / 25.4
+        "q" => 96.0 / 101.6
+        "pt" => 96.0 / 72.0
+        "pc" => 16.0
+        "em" => v.em
+        "rem" => v.em
+        "ex" => v.em / 2.0
+        "ch" => v.em / 2.0
+        "vw" => v.width / 100.0
+        "vi" => v.width / 100.0
+        "vh" => v.height / 100.0
+        "vb" => v.height / 100.0
+        "vmin" => std.f64.min(v.width, v.height) / 100.0
+        "vmax" => std.f64.max(v.width, v.height) / 100.0
+        _ => {
+            if unit.starts_with("sv") || unit.starts_with("dv") || unit.starts_with("lv") {
+                return unit_factor(unit[1..], v)
+            }
+            -1.0
+        }
+    }
+}
+
+@derive(Copy)
+priv struct Measure {
+    value: f64 = 0.0
+    length: bool = false
+    valid: bool = false
+}
+
+priv fn quantity(token: CssToken, v: Viewport) -> Measure {
+    if token.kind != "number" && token.kind != "dimension" { return Measure {} }
+    let n = std.num.parse_f64(token.value) catch { std.Malformed {} => return Measure {} }
+    if !n.is_finite() { return Measure {} }
+    if token.kind == "number" { return Measure { value: n, valid: true } }
+    let factor = unit_factor(std.text.ascii_lower_str(token.unit), v)
+    if factor < 0.0 { return Measure {} }
+    Measure { value: n * factor, length: true, valid: true }
+}
+
+// OperateOnStack. Length * length, a dimensional divisor and adding
+// incompatible quantities are invalid. Unitless intermediates are allowed.
+priv fn operate(left: Measure, op: u8, right: Measure) -> Measure {
+    if !left.valid || !right.valid { return Measure {} }
+    let a = left.value
+    let b = right.value
+    if op == '*' {
+        if left.length && right.length { return Measure {} }
+        return Measure { value: a * b, length: left.length || right.length, valid: true }
+    }
+    if op == '/' {
+        if right.length || b == 0.0 { return Measure {} }
+        return Measure { value: a / b, length: left.length, valid: true }
+    }
+    if left.length != right.length { return Measure {} }
+    let value = match op {
+        '+' => a + b
+        '-' => a - b
+        '<' => std.f64.min(a, b)
+        '>' => std.f64.max(a, b)
+        _ => return Measure {}
+    }
+    Measure { value, length: left.length, valid: true }
+}
+
+priv fn priority(op: u8) -> u8 {
+    if op == '*' || op == '/' { return 2 }
+    if op == '+' || op == '-' { return 1 }
+    0
+}
+
+priv fn reduce(mut values: Vec<Measure>, mut ops: Vec<u8>) -> bool {
+    if values.len() < 2 || ops.is_empty() { return false }
+    let b = values.pop() ?? Measure {}
+    let a = values.pop() ?? Measure {}
+    let op = ops.pop() ?? 0
+    let result = operate(a, op, b)
+    if !result.valid { return false }
+    values.push(result)
+    true
+}
+
+// Reduce at the point where Blink would append an operator to its RPN
+// stream. A comma or right parenthesis finishes the current expression.
+priv fn math_expr(ts: Vec<CssToken>, mut i: u64, v: Viewport, depth: u64) -> Measure {
+    let values: Vec<Measure> = []
+    let ops: Vec<u8> = []
+    let need_value = true
+    while i < ts.len() {
+        spaces(ts, mut i)
+        if i >= ts.len() || ts[i].kind == ")" || ts[i].kind == "," { break }
+        if need_value {
+            let item = Measure {}
+            if ts[i].kind == "function" || ts[i].kind == "(" {
+                item = math_block(ts, mut i, v, depth + 1)
+            } else {
+                item = quantity(ts[i], v)
+                i += 1
+            }
+            if !item.valid { return Measure {} }
+            values.push(item)
+        } else {
+            if ts[i].kind != "delim" { return Measure {} }
+            let op = ts[i].value.byte(0)
+            if priority(op) == 0 { return Measure {} }
+            while !ops.is_empty() && priority(ops[ops.len() - 1]) >= priority(op) {
+                if !reduce(mut values, mut ops) { return Measure {} }
+            }
+            ops.push(op)
+            i += 1
+        }
+        need_value = !need_value
+    }
+    if need_value { return Measure {} }
+    while !ops.is_empty() {
+        if !reduce(mut values, mut ops) { return Measure {} }
+    }
+    if values.len() != 1 { return Measure {} }
+    values[0]
+}
+
+priv fn math_block(ts: Vec<CssToken>, mut i: u64, v: Viewport, depth: u64) -> Measure {
+    if depth > 32 { return Measure {} }
+    let name = if ts[i].kind == "(" { "calc" } else { std.text.ascii_lower_str(ts[i].value) }
+    if name != "min" && name != "max" && name != "calc" && name != "clamp" { return Measure {} }
+    i += 1
+    let first = math_expr(ts, mut i, v, depth)
+    if !first.valid { return Measure {} }
+    let result = first
+    let args: u64 = 1
+    while token_at(ts, i, ",") {
+        if name == "calc" { return Measure {} }
+        i += 1
+        let next = math_expr(ts, mut i, v, depth)
+        args += 1
+        if name == "clamp" && args == 2 { result = next }
+        else { result = operate(result, if name == "max" { '>' } else { '<' }, next) }
+        if !result.valid { return Measure {} }
+    }
+    if name == "clamp" {
+        if args != 3 { return Measure {} }
+        result = operate(first, '>', result)
+    }
+    if token_at(ts, i, ")") { i += 1 }
+    else if i < ts.len() { return Measure {} }
+    result
+}
+
+priv fn size_length(ts: Vec<CssToken>, mut i: u64, v: Viewport) -> Option<f32> {
+    spaces(ts, mut i)
+    if i == ts.len() { return .None }
+    let math = ts[i].kind == "function"
+    let x = Measure {}
+    if math {
+        x = math_block(ts, mut i, v, 0)
+    } else {
+        x = quantity(ts[i], v)
+        i += 1
+    }
+    if !x.valid || !x.value.is_finite() { return .None }
+    if !x.length && (math || x.value != 0.0) { return .None }
+    if !math && x.value < 0.0 { return .None }
+    let n = std.f64.max(0.0, x.value)
+    .Some(std.f64.min(n, 3.4028234663852886e38).to_f32())
+}
+
+/// Parse one source-size length. Negative math results clamp to zero,
+/// negative literal lengths and non-length final results are invalid.
+pub fn css_length(input: str, v: Viewport) -> Option<f32> fails { Limit } {
+    check_view(v)?
+    let ts = css_tokens(input, false)?
+    let i: u64 = 0
+    let result = size_length(ts, mut i, v)
+    spaces(ts, mut i)
+    if i != ts.len() { return .None }
+    result
+}

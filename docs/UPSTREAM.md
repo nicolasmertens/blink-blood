@@ -163,3 +163,17 @@ just because it saw a start tag. The html5lib-tests tokenizer comparison
 checks emitted tokens for all six initial states in the public archive,
 excluding XML-only tests, UTF-16 lone surrogates, source locations and
 parse-error diagnostics. Expected tokens come from the pinned suite itself.
+
+## Sizing and picture selection
+
+The static branch of `sizes_attribute_parser.cc` and the value stack,
+operator precedence and type checks from `sizes_math_function_parser.cc`
+feed the candidate selector. `media_query_evaluator.cc` supplies feature
+comparisons, orientation and width/height evaluation. `html_preload_scanner.cc`
+supplies picture source ordering, media filtering, sizes and srcset handling.
+There is no preload, fetch, decode, layout measurement or cache lookup. The
+static format allowlist and media grammar are documented in [API.md](API.md).
+The two-dimensional extension is opt-in. The default matches the runtime
+feature declarations at this revision. Tests use literal sizes and math
+vectors from the corresponding Blink test files and fresh local object URLs
+for direct comparisons with `HTMLImageElement.currentSrc`.

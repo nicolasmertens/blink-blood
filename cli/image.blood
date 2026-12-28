@@ -30,3 +30,27 @@ priv fn image(req: Request) -> str {
         from_src: choice.from_src
     })
 }
+
+priv fn viewport(req: Request) -> blink.Viewport {
+    blink.Viewport {
+        width: req.width
+        height: if req.height == -1.0 { 768.0 } else { req.height }
+        em: req.em
+        dpr: req.dpr
+        dark: req.dark
+        two_dimensional: req.two_dimensional
+    }
+}
+
+priv fn dimensions(req: Request) -> str {
+    let v = viewport(req)
+    let result = try {
+        if req.op == "sizes" { std.json.encode(blink.source_size(req.input, v)?) }
+        else if req.op == "media" { std.json.encode(blink.media_matches(req.input, v)?) }
+        else { std.json.encode(blink.css_length(req.input, v)?) }
+    }
+    match move result {
+        .Ok(value) => value
+        .Err(_) => r#"{"error":"limit"}"#
+    }
+}

@@ -1,0 +1,60 @@
+// Port of the no-layout path of Blink SizesAttributeParser.
+// Copyright 2014 The Chromium Authors. See licenses/Chromium.txt.
+namespace blink
+
+@derive(std.Json)
+pub struct SourceSize {
+    pub width: f32
+    pub height: f32 = -1.0
+    pub fit: str = "fill"
+    pub automatic: bool = false
+    pub matched: bool = false
+}
+
+priv fn try_size(ts: Vec<CssToken>, from: u64, end: u64, v: Viewport) -> Option<SourceSize> {
+    let i = from
+    if token_at(ts, i, "(") || ident_at(ts, i, "not") {
+        if media_condition(ts, mut i, v, 0) != 1 { return .None }
+    }
+    let two = v.two_dimensional && (ident_at(ts, i, "contain") || ident_at(ts, i, "cover"))
+    let fit = "fill"
+    if two {
+        fit = std.text.ascii_lower_str(ts[i].value)
+        i += 1
+    }
+    let .Some(width) = size_length(ts, mut i, v) else { return .None }
+    let size = SourceSize { width, fit: move fit, matched: true }
+    if two {
+        let .Some(height) = size_length(ts, mut i, v) else { return .None }
+        size.height = height
+    }
+    spaces(ts, mut i)
+    if i != end { return .None }
+    .Some(move size)
+}
+
+/// Resolve the first applicable sizes entry. Without a layout box, auto
+/// uses its explicit fallback. If no entry matches the default is 100vw.
+pub fn source_size(input: str, v: Viewport) -> SourceSize fails { Limit } {
+    check_view(v)?
+    let ts = css_tokens(input, false)?
+    let i: u64 = 0
+    let automatic = false
+    while i < ts.len() {
+        spaces(ts, mut i)
+        let end = comma_at(ts, i)
+        if ident_at(ts, i, "auto") {
+            i += 1
+            spaces(ts, mut i)
+            automatic = true
+            if i != end { break }
+        } else if i < end {
+            if try_size(ts, i, end, v) is .Some(size) {
+                size.automatic = automatic
+                return size
+            }
+        }
+        i = end + 1
+    }
+    SourceSize { width: v.width.to_f32(), automatic }
+}
