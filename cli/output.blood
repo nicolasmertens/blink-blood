@@ -37,9 +37,16 @@ priv fn rows(doc: blink.Document, ids: Vec<u64>) -> str {
 }
 
 priv fn document(req: Request) -> str {
-    let doc = blink.parse(req.input) catch {
+    project(req) catch {
         blink.Limit { kind } => return r#"{"error":"limit","kind":"# .concat(std.json.encode(kind)).concat("}")
     }
+}
+
+priv fn project(req: Request) -> str fails { blink.Limit } {
+    let doc = blink.parse(req.input)?
+    if req.op == "snapshot" { return std.json.encode(blink.snapshot(doc)?) }
+    if req.op == "text" { return std.json.encode(blink.reading_text(doc)?) }
+    if req.op == "links" { return std.json.encode(blink.links(doc)?) }
     if req.op == "query" || req.op == "ids" {
         let found = blink.query(doc, req.selector) catch {
             blink.SelectorError { kind, token } => {

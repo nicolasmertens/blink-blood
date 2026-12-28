@@ -1,0 +1,152 @@
+// Agent-oriented projections built on the static element index. These are
+// intentionally separate from DOM textContent and browser layout APIs.
+namespace blink
+
+@derive(std.Json, Eq)
+pub struct Link {
+    pub href: str
+    pub text: str
+}
+
+/// Raw href and textContent for every a[href] in document order.
+pub fn links(doc: Document) -> Vec<Link> fails { Limit } {
+    let result: Vec<Link> = []
+    let size: u64 = 0
+    for id in 1..doc.nodes.len() {
+        if tag_name(doc, id) != "a" { continue }
+        let .Some(href) = attr(doc, id, "href") else { continue }
+        let text = text_content(doc, id)
+        size += href.len() + text.len()
+        if size > 16777216 || result.len() >= 65536 { fail Limit { kind: "links" } }
+        result.push(Link { href: href.to_owned(), text: text.to_owned() })
+    }
+    result
+}
+
+priv struct Words {
+    text: str = ""
+    space: bool = false
+}
+
+priv fn words(mut out: Words, value: str) {
+    let i: u64 = 0
+    while i < value.len() {
+        if space(value.byte(i)) {
+            out.space = true
+            i = skip_space(value, i)
+            continue
+        }
+        let start = i
+        while i < value.len() && !space(value.byte(i)) { i += 1 }
+        if out.space && !out.text.is_empty() { out.text.push(" ") }
+        out.space = false
+        out.text.push(value[start..i])
+    }
+}
+
+/// Collapse and trim just the five HTML whitespace characters.
+pub fn normalize_space(s: str) -> str from {} {
+    let out = Words {}
+    words(mut out, s)
+    out.text
+}
+
+priv fn block(n: str) -> bool {
+    n == "br" || n == "hr" || n == "div" || n == "p" || n == "address" || n == "article"
+        || n == "aside" || n == "blockquote" || n == "dd" || n == "details" || n == "dialog"
+        || n == "dl" || n == "dt" || n == "fieldset" || n == "figcaption" || n == "figure"
+        || n == "footer" || n == "form" || n == "header" || n == "hgroup" || heading(n)
+        || n == "legend" || n == "li" || n == "main" || n == "menu" || n == "nav" || n == "ol"
+        || n == "option" || n == "pre" || n == "section" || n == "summary" || n == "table"
+        || n == "td" || n == "th" || n == "tr" || n == "ul" || n == "caption"
+}
+
+priv fn attr_is(doc: Document, id: u64, key: str, expected: str) -> bool {
+    let .Some(v) = attr(doc, id, key) else { return false }
+    std.text.eq_ignore_ascii_case(v, expected)
+}
+
+priv fn excluded(doc: Document, id: u64) -> bool {
+    let tag = tag_name(doc, id)
+    if tag == "script" || tag == "style" || tag == "template" || tag == "iframe"
+            || tag == "noembed" || tag == "noframes" || tag == "head" || tag == "title"
+            || tag == "datalist" { return true }
+    attr(doc, id, "hidden").is_some() || attr_is(doc, id, "aria-hidden", "true")
+        || (tag == "input" && attr_is(doc, id, "type", "hidden"))
+}
+
+@derive(Copy)
+priv struct Span {
+    start: u32 = 0
+    end: u32 = 0
+    present: bool = false
+}
+
+priv struct Reading {
+    out: Words
+    spans: Vec<Span>
+}
+
+// Traverse text gaps between children, including the tails after children.
+// Keep offsets into the normalized tape for labels, headings and links.
+priv fn read_body(doc: Document) -> Reading fails { Limit } {
+    let result = Reading { out: Words {}, spans: std.Vec.filled<Span>(doc.nodes.len(), Span {}) }
+    let body = for i in 1..doc.nodes.len() {
+        if html_element(doc, i, "body") { break i }
+    } else { 0 }
+    if body == 0 { return result }
+    let id = body
+    let at = doc.nodes[id].first_byte.to_u64()
+    let entering = true
+    while true {
+        let n = tag_name(doc, id)
+        if entering {
+            let from = doc.nodes[id].first_byte.to_u64()
+            if from > at { words(mut result.out, doc.text[at..from]) }
+            at = from
+            if !excluded(doc, id) {
+                if block(n) { result.out.space = true }
+                let start = result.out.text.len().to_u32()
+                result.spans[id] = Span { start, present: true }
+                if n == "img" {
+                    if attr(doc, id, "alt") is .Some(alt) {
+                        if result.out.text.len() + alt.len() > 16777216 { fail Limit { kind: "text" } }
+                        words(mut result.out, alt)
+                    }
+                }
+                let child = first_child(doc, id)
+                if child != 0 {
+                    id = child
+                    continue
+                }
+            }
+        }
+        let end = doc.nodes[id].last_byte.to_u64()
+        if result.spans[id].present {
+            if end > at { words(mut result.out, doc.text[at..end]) }
+            if result.out.text.len() > 16777216 { fail Limit { kind: "text" } }
+            result.spans[id].end = result.out.text.len().to_u32()
+            if block(n) { result.out.space = true }
+        }
+        at = end
+        if id == body { break }
+        let next = next_sibling(doc, id)
+        entering = next != 0
+        id = if entering { next } else { parent(doc, id) }
+    }
+    result
+}
+
+/// Static, whitespace-normalized reading order. CSS, layout, ARIA computation
+/// and JavaScript are outside this projection.
+pub fn reading_text(doc: Document) -> str fails { Limit } {
+    let reading = read_body(doc)?
+    reading.out.text
+}
+
+priv fn label_text(reading: Reading, id: u64) -> view str from { reading } {
+    let start = reading.spans[id].start.to_u64()
+    let end = reading.spans[id].end.to_u64()
+    if start < end && reading.out.text.byte(start) == ' ' { start += 1 }
+    reading.out.text[start..end]
+}

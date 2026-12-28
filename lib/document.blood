@@ -123,3 +123,28 @@ priv fn close_element(mut t: Tree) {
     t.top = parent(t.doc, id)
     t.depth -= 1
 }
+
+pub fn first_child(doc: Document, id: u64) -> u64 {
+    if id == 0 || id >= doc.nodes.len() || doc.nodes[id].last == 0 { return 0 }
+    id + 1
+}
+
+pub fn last_child(doc: Document, id: u64) -> u64 {
+    if id == 0 || id >= doc.nodes.len() { return 0 }
+    doc.nodes[id].last.to_u64()
+}
+
+/// Exclusive end of this subtree, or zero for an invalid ID.
+pub fn subtree_end(doc: Document, id: u64) -> u64 {
+    if id == 0 || id >= doc.nodes.len() { return 0 }
+    doc.nodes[id].end.to_u64()
+}
+
+pub fn namespace_uri(doc: Document, id: u64) -> view str from {} {
+    if id == 0 || id >= doc.nodes.len() { return "" }
+    if doc.nodes[id].ns == SVG { return "http://www.w3.org/2000/svg" }
+    if doc.nodes[id].ns == MATH { return "http://www.w3.org/1998/Math/MathML" }
+    "http://www.w3.org/1999/xhtml"
+}
+
+pub fn quirks_mode(doc: Document) -> bool { !doc.standards }

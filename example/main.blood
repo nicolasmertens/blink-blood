@@ -1,5 +1,20 @@
 namespace demo
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(blink.decode("North &amp; South\n", false))?
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, blink.Limit, blink.SelectorError } {
+    let source = "<!doctype html><title>Field notes</title><main><h1>Marsh birds</h1><p><a href='heron?tab=map&amp;unit=km'>View <b>map</b></a></main>"
+    let doc = blink.parse(source)?
+    let page = blink.snapshot(doc)?
+    std.sys.Stdio.write_out(page.title.concat("\n"))?
+    for id in blink.query(doc, "main a[href]")? {
+        if blink.attr(doc, id, "href") is .Some(url) {
+            let line = blink.text_content(doc, id).to_owned()
+            line.push(" -> ")
+            line.push(url)
+            line.push("\n")
+            std.sys.Stdio.write_out(line)?
+        }
+    }
+    let options = blink.ImageOptions { width: 400.0, dpr: 2.0 }
+    let photo = blink.choose_image("", "small.webp 480w, large.webp 960w", options)?
+    std.sys.Stdio.write_out(photo.url.concat("\n"))?
 }

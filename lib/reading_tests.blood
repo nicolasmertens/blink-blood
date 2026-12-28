@@ -1,0 +1,39 @@
+namespace blink
+
+test "snapshot separates static reading order from DOM content" {
+    let source = "<!doctype html><html lang=nl><title> Field  notes </title><body><h1>A<br>B</h1><p>T<span>ex</span>t <i hidden>secret</i> here.</p><script>1</script><a href='?x&amp;y'>Go <b>on</b></a>"
+    let doc = parse(source)?
+    let page = snapshot(doc)?
+    assert page.lang == "nl"
+    assert page.title == "Field notes"
+    assert page.scripts
+    assert page.text == "A B Text here. Go on"
+    assert page.items.len() == 2
+    assert page.items[0].name == "A B"
+    assert page.items[1].url == "?x&y"
+    assert text_content(doc, page.items[1].id) == "Go on"
+    let raw = links(doc)?
+    assert raw[0] == Link { href: "?x&y", text: "Go on" }
+}
+
+test "labels, referenced names and alt text use stable document IDs" {
+    let doc = parse("<form><label for=q>City</label><input id=q type=search><button aria-labelledby='x y'></button></form><span id=x>See</span> <b id=y>map</b><a href='/p'><img src='icon' alt='Pin'></a>")?
+    let page = snapshot(doc)?
+    assert page.items[0].role == "searchbox"
+    assert page.items[0].name == "City"
+    assert page.items[1].name == "See map"
+    assert page.items[2].name == "Pin"
+    assert page.items[3].url == "icon"
+    assert links(doc)?[0].text == ""
+}
+
+test "index navigation and namespaces" {
+    let doc = parse("<!doctype html><svg><path/></svg><p>x</p>")?
+    assert !quirks_mode(doc)
+    assert first_child(doc, 3) == 4 && last_child(doc, 3) == 6
+    assert subtree_end(doc, 4) == 6
+    assert first_child(doc, 6) == 0
+    assert namespace_uri(doc, 5) == "http://www.w3.org/2000/svg"
+    assert namespace_uri(doc, 6) == "http://www.w3.org/1999/xhtml"
+    assert namespace_uri(doc, 0) == ""
+}
