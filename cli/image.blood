@@ -9,7 +9,7 @@ priv struct ImageRow {
     from_src: bool
 }
 
-priv fn image(req: Request) -> str {
+priv fn image(req: Request, input: str) -> str {
     let box = blink.ImageOptions {
         width: req.width.to_f32()
         height: req.height.to_f32()
@@ -18,7 +18,7 @@ priv fn image(req: Request) -> str {
         dpr: req.dpr.to_f32()
         legacy: req.legacy
     }
-    let choice = blink.choose_image(req.src, req.input, box) catch {
+    let choice = blink.choose_image(req.src, input, box) catch {
         blink.Limit { .. } => return r#"{"error":"limit"}"#
     }
     let density: Option<f64> = if choice.density.is_finite() { .Some(choice.density.to_f64()) } else { .None }
@@ -42,12 +42,12 @@ priv fn viewport(req: Request) -> blink.Viewport {
     }
 }
 
-priv fn dimensions(req: Request) -> str {
+priv fn dimensions(req: Request, input: str) -> str {
     let v = viewport(req)
     let result = try {
-        if req.op == "sizes" { std.json.encode(blink.source_size(req.input, v)?) }
-        else if req.op == "media" { std.json.encode(blink.media_matches(req.input, v)?) }
-        else { std.json.encode(blink.css_length(req.input, v)?) }
+        if req.op == "sizes" { std.json.encode(blink.source_size(input, v)?) }
+        else if req.op == "media" { std.json.encode(blink.media_matches(input, v)?) }
+        else { std.json.encode(blink.css_length(input, v)?) }
     }
     match move result {
         .Ok(value) => value

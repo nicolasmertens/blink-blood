@@ -55,6 +55,28 @@ SELECTOR`, `reader first [ID] SELECTOR`, `reader matches ID SELECTOR`,
 `reader closest ID SELECTOR` or `reader inner|outer|innertext [ID]`. Quote the
 selector in a shell. Use batch mode to specify other optional fields.
 
+## Reuse one document
+
+`reader session` accepts the same line framing as `batch`. A `load` request
+requires `input` and accepts optional `context`. It returns an object with
+the `elements` count. Each later page operation omits `input` and `context`.
+Use `clear` to discard the document or `load` to replace it. Each successful
+load starts a new set of IDs. There is no global cache or cross-process state.
+
+```jsonl
+{"op":"load","input":"<h1>Atlas</h1><p id='bay'>North</p>"}
+{"op":"first","selector":"#bay"}
+{"op":"innertext","id":5}
+{"op":"clear"}
+```
+
+Those answers are `{"elements":5}`, `5`, `"North"` and `{"cleared":true}`.
+An empty session returns `{"error":"empty"}` for a page query. A failed
+load or malformed JSON clears the session. A selector error leaves it intact.
+Use batch mode for independent text, token, sizing and CSS operations.
+Session mode reuses the parsed tree. It recomputes styles and selector
+matches on demand. Process exit releases the retained document.
+
 ## Document model
 
 ```blood
@@ -194,7 +216,8 @@ selector specificity, source order and `!important`. Recognized properties
 include `display`, `visibility`, `content-visibility`, `float`,
 `position`, `white-space`, `text-transform` and the CSS-wide forms of `all`.
 Float and position only affect the outer display used for text. The last two
-text properties apply to `innertext`. Important declarations reverse layer ordering. Basic values include
+text properties apply to `innertext`. Important declarations reverse layer
+ordering. Basic values include
 `none`, `contents`, common inline, block, table, flex and grid displays,
 `hidden`, `visible`, `collapse` and `auto` where applicable. `initial`,
 `inherit`, `unset` and `revert` are supported for these properties.

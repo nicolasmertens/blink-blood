@@ -54,6 +54,20 @@ build/reader batch <<'JSONL'
 JSONL
 ```
 
+## Ask several questions about the same page
+
+A session keeps one document in memory. Load it once and use IDs from one
+answer in the next request. The following example returns `{"elements":5}`,
+then `[5]`, then `"View map"`. A failed replacement clears the old page.
+
+```sh
+build/reader session <<'JSONL'
+{"op":"load","input":"<main><a href='map'>View map</a></main>"}
+{"op":"ids","selector":"main a"}
+{"op":"innertext","id":5}
+JSONL
+```
+
 ## Use the library
 
 The `blink` package in [lib](lib) needs no capabilities. Add that directory to

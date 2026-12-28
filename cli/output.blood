@@ -36,15 +36,51 @@ priv fn rows(doc: blink.Document, ids: Vec<u64>) -> str {
     std.json.encode(output)
 }
 
-priv fn document(req: Request) -> str {
-    project(req) catch {
-        blink.Limit { kind } => return r#"{"error":"limit","kind":"# .concat(std.json.encode(kind)).concat("}")
+priv fn limit_error(kind: str) -> str {
+    r#"{"error":"limit","kind":"# .concat(std.json.encode(kind)).concat("}")
+}
+
+priv fn load_document(input: str, context: str) -> blink.Document fails { blink.Limit } {
+    if context.is_empty() { return blink.parse(input)? }
+    blink.parse_fragment(input, context)?
+}
+
+priv fn document(req: Request, input: str) -> str {
+    let doc = load_document(input, req.context) catch {
+        blink.Limit { kind } => return limit_error(kind)
+    }
+    present(doc, req)
+}
+
+priv fn present(doc: blink.Document, req: Request) -> str {
+    project(doc, req) catch {
+        blink.Limit { kind } => return limit_error(kind)
     }
 }
 
-priv fn project(req: Request) -> str fails { blink.Limit } {
-    let doc = if req.context.is_empty() { blink.parse(req.input)? }
-              else { blink.parse_fragment(req.input, req.context)? }
+// One immutable page per process. Discard the previous page before any
+// replacement so a failed load cannot serve results from the old document.
+priv fn session(req: Request, mut state: Option<blink.Document>) -> str {
+    if req.op == "clear" {
+        state = .None
+        return r#"{"cleared":true}"#
+    }
+    if req.op == "load" {
+        state = .None
+        let .Some(input) = req.input else { return r#"{"error":"request"}"# }
+        let doc = load_document(input, req.context) catch {
+            blink.Limit { kind } => return limit_error(kind)
+        }
+        let result = r#"{"elements":"#.concat(std.json.encode(blink.count(doc))).concat("}")
+        state = .Some(move doc)
+        return result
+    }
+    if req.input.is_some() || !req.context.is_empty() { return r#"{"error":"request"}"# }
+    let .Some(doc) = state else { return r#"{"error":"empty"}"# }
+    present(doc, req)
+}
+
+priv fn project(doc: blink.Document, req: Request) -> str fails { blink.Limit } {
     if req.op == "controls" { return std.json.encode(blink.controls(doc)?) }
     if req.op == "innertext" { return std.json.encode(blink.inner_text(doc, req.id, viewport(req))?) }
     if req.op == "inner" { return std.json.encode(blink.inner_html(doc, req.id)?) }
@@ -74,6 +110,7 @@ priv fn project(req: Request) -> str fails { blink.Limit } {
         if req.op == "ids" { return std.json.encode(found) }
         return rows(doc, found)
     }
+    if req.op != "tree" { return r#"{"error":"operation"}"# }
     let ids: Vec<u64> = []
     for id in 1..=blink.count(doc) { ids.push(id) }
     rows(doc, ids)

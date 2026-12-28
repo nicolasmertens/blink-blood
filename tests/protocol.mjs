@@ -11,7 +11,7 @@ function run(args,input,success=true){
 const line = obj=>JSON.stringify(obj);
 const hello = {op:'decode',input:'Hello &amp; Hi'};
 const good = line(hello);
-const invalid = ['', '{','{}','null','"str"','{"op":[],"input":""}'];
+const invalid = ['', '{','{}','null','{"op":"text"}','{"op":"text","input":null}','"str"','{"op":[],"input":""}'];
 const stream = [good,...invalid,good].join('\n');
 assert.deepEqual(run(['batch'],stream).trimEnd().split('\n').map(s=>JSON.parse(s)),
   ['Hello & Hi',...invalid.map(()=>({error:'request'})),'Hello & Hi']);
