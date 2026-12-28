@@ -139,7 +139,9 @@ priv fn positions(doc: Document, f: Filter, masks: Vec<Vec<u8>>, back: bool, mut
 
 priv fn filter_step(doc: Document, step: Step, masks: Vec<Vec<u8>>, mut hits: Vec<u8>) {
     for f in step.filters {
-        if f.kind.starts_with("nth-") || f.kind.ends_with("of-type") {
+        if state_pseudo(f.kind) {
+            apply_control_filter(doc, f.kind, mut hits)
+        } else if f.kind.starts_with("nth-") || f.kind.ends_with("of-type") {
             let back = f.kind.starts_with("last-") || f.kind.starts_with("nth-last-")
             positions(doc, f, masks, back, mut hits)
             if f.kind == "only-of-type" { positions(doc, f, masks, true, mut hits) }

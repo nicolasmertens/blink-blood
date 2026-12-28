@@ -1,0 +1,181 @@
+// Initial HTML form state for an immutable document. This code follows
+// the HTML and Selectors standards. It has no interaction or submission API.
+namespace blink
+
+@derive(Copy)
+priv struct ControlState {
+    owner: u64 = 0
+    associated: bool = false
+    disabled: bool = false
+    optional: bool = false
+    required: bool = false
+    checked: bool = false
+    initial: bool = false
+    indeterminate: bool = false
+}
+
+priv fn state_pseudo(name: str) -> bool {
+    name == "disabled" || name == "enabled" || name == "checked" || name == "required"
+        || name == "optional" || name == "default" || name == "indeterminate"
+}
+
+priv fn matches_state(s: ControlState, name: str) -> bool {
+    match name {
+        "disabled" => s.associated && s.disabled
+        "enabled" => s.associated && !s.disabled
+        "checked" => s.checked
+        "required" => s.required
+        "optional" => s.optional
+        "default" => s.initial
+        "indeterminate" => s.indeterminate
+        _ => false
+    }
+}
+
+priv fn input_type(doc: Document, id: u64) -> str {
+    let kind = std.text.ascii_lower_str(field(doc, id, "type"))
+    if kind == "search" || kind == "tel" || kind == "url" || kind == "email" || kind == "password"
+            || kind == "date" || kind == "month" || kind == "week" || kind == "time"
+            || kind == "datetime-local" || kind == "number" || kind == "range" || kind == "color"
+            || kind == "checkbox" || kind == "radio" || kind == "file" || kind == "submit"
+            || kind == "image" || kind == "reset" || kind == "button" || kind == "hidden" { return kind }
+    "text"
+}
+
+priv fn control_type(doc: Document, id: u64) -> str {
+    let tag = tag_name(doc, id)
+    if tag == "input" { return input_type(doc, id) }
+    if tag == "button" {
+        if attr_is(doc, id, "type", "button") { return "button" }
+        if attr_is(doc, id, "type", "reset") { return "reset" }
+        return "submit"
+    }
+    if tag == "select" {
+        if attr(doc, id, "multiple").is_some() { return "select-multiple" }
+        return "select-one"
+    }
+    "textarea"
+}
+
+priv fn allows_required(kind: str) -> bool {
+    kind != "hidden" && kind != "range" && kind != "color" && kind != "button"
+        && kind != "submit" && kind != "image" && kind != "reset"
+}
+
+priv fn form_owner(doc: Document, id: u64, ids: std.Map<str, u64>) -> u64 {
+    if attr(doc, id, "form") is .Some(key) {
+        let target = ids.lookup_str(key) ?? 0
+        if html_element(doc, target, "form") { return target }
+        return 0
+    }
+    let up = parent(doc, id)
+    while up != 0 {
+        if html_element(doc, up, "form") { return up }
+        up = parent(doc, up)
+    }
+    0
+}
+
+priv fn is_field(n: str) -> bool { n == "input" || n == "button" || n == "select" || n == "textarea" }
+
+priv fn radio_key(doc: Document, id: u64, form: u64) -> str {
+    let key = ""
+    if attr(doc, id, "name") is .Some(name) {
+        if !name.is_empty() {
+            std.text.push_u64(mut key, form)
+            key.push(":")
+            key.push(name)
+            return key
+        }
+    }
+    // Unnamed radios form individual groups.
+    std.text.push_u64(mut key, id)
+    key
+}
+
+// Precompute the first legend exemption per fieldset. A disabled fieldset
+// disables its descendants except the subtree of its first legend. That
+// subtree remains subject to any disabled outer fieldset.
+priv fn control_states(doc: Document) -> Vec<ControlState> {
+    let n = doc.nodes.len()
+    let states = std.Vec.filled<ControlState>(n, ControlState {})
+    let legends = std.Vec.filled<u32>(n, 0)
+    let inherited = std.Vec.filled<u8>(n, 0)
+    let submitted = std.Vec.filled<u8>(n, 0)
+    let ids = std.Map.new<str, u64>()
+    let radios = std.Map.new<str, u64>()
+    for id in 1..n {
+        if attr(doc, id, "id") is .Some(key) {
+            if !key.is_empty() && !ids.contains_str(key) { ids.insert_str_view(key, id) }
+        }
+        let p = parent(doc, id)
+        if html_element(doc, id, "legend") && legends[p] == 0 { legends[p] = id.to_u32() }
+    }
+    for id in 1..n {
+        let p = parent(doc, id)
+        inherited[id] = inherited[p]
+        if html_element(doc, p, "fieldset") && legends[p].to_u64() != id && attr(doc, p, "disabled").is_some() {
+            inherited[id] = 1
+        }
+        if doc.nodes[id].ns != 0 { continue }
+        let tag = tag_name(doc, id)
+        if tag == "progress" {
+            states[id].indeterminate = attr(doc, id, "value").is_none()
+            continue
+        }
+        if tag == "option" || tag == "optgroup" {
+            let up = p
+            while up != 0 && !html_element(doc, up, "select") && !html_element(doc, up, "datalist") {
+                up = parent(doc, up)
+            }
+            states[id].associated = true
+            states[id].disabled = (html_element(doc, up, "select") && states[up].disabled)
+                || (if tag == "option" { option_disabled(doc, id) } else { attr(doc, id, "disabled").is_some() })
+            if tag == "option" {
+                states[id].initial = attr(doc, id, "selected").is_some()
+                if !html_element(doc, up, "select") || attr(doc, up, "multiple").is_some() {
+                    states[id].checked = states[id].initial
+                }
+            }
+            continue
+        }
+        if !is_field(tag) && tag != "fieldset" { continue }
+        let owner = form_owner(doc, id, ids)
+        states[id].associated = true
+        states[id].owner = owner
+        states[id].disabled = inherited[id] != 0 || attr(doc, id, "disabled").is_some()
+        if tag == "fieldset" { continue }
+        let kind = control_type(doc, id)
+        states[id].required = allows_required(kind) && attr(doc, id, "required").is_some()
+        states[id].optional = !states[id].required
+        if kind == "select-one" {
+            let option = chosen(doc, id)
+            if option != 0 { states[option].checked = true }
+        } else if kind == "checkbox" || kind == "radio" {
+            states[id].initial = attr(doc, id, "checked").is_some()
+            states[id].checked = states[id].initial
+            if kind == "radio" && states[id].checked {
+                let key = radio_key(doc, id, owner)
+                if radios.lookup_str(key) is .Some(old) { states[old].checked = false }
+                radios.insert(move key, id)
+            }
+        } else if (kind == "submit" || kind == "image") && owner != 0 && submitted[owner] == 0 {
+            submitted[owner] = 1
+            states[id].initial = true
+        }
+    }
+    for id in 1..n {
+        if html_element(doc, id, "input") && attr_is(doc, id, "type", "radio") {
+            let key = radio_key(doc, id, states[id].owner)
+            states[id].indeterminate = !radios.contains_str(key)
+        }
+    }
+    states
+}
+
+priv fn apply_control_filter(doc: Document, kind: str, mut hits: Vec<u8>) {
+    let states = control_states(doc)
+    for id in 1..hits.len() {
+        if hits[id] != 0 && !matches_state(states[id], kind) { hits[id] = 0 }
+    }
+}

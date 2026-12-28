@@ -1,0 +1,27 @@
+namespace blink
+
+test "disabled fieldsets exempt only the first legend" {
+    let doc = parse("<form><fieldset disabled><legend><input required></legend><legend><input></legend><select><option>First<option>Next</select></fieldset></form>")?
+    let fields = controls(doc)?
+    assert !fields[0].disabled && fields[0].required && fields[0].owner == 4
+    assert fields[1].disabled && fields[2].disabled
+    assert query(doc, "fieldset:disabled input:enabled")?[0] == fields[0].id
+    assert query(doc, "select > option:checked")?[0] == fields[2].options[0].id
+}
+
+test "initial radio choice, form owners and defaults" {
+    let doc = parse("<input form=f name=g type=radio checked><form id=f><input type=radio name=g checked><input type=radio name=b><button>Send</button></form><input type=hidden>")?
+    let fields = controls(doc)?
+    assert fields.len() == 4 && fields[0].owner == 5
+    assert !fields[0].checked && fields[1].checked && fields[3].label == "Send"
+    assert query(doc, ":default")?.len() == 3 && query(doc, ":checked")?.len() == 1
+    assert query(doc, ":indeterminate")?[0] == fields[2].id
+}
+
+test "single and multiple select options and labels" {
+    let doc = parse("<select><optgroup disabled><option>A</optgroup><option>B<script>ignored</script> C</select><select multiple><option selected label='X'>Q<option selected>R</select>")?
+    let fields = controls(doc)?
+    assert fields[0].options[0].disabled && fields[0].options[1].selected
+    assert fields[0].options[1].label == "B C"
+    assert fields[1].options[0].label == "X" && fields[1].options[1].selected
+}

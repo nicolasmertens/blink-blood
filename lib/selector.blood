@@ -173,7 +173,7 @@ priv fn pseudo(ts: Vec<CssToken>, mut i: u64, mut plan: Selector, depth: u64, in
         if name == "root" || name == "scope" || name == "empty" || name == "first-child"
                 || name == "last-child" || name == "only-child" || name == "first-of-type"
                 || name == "last-of-type" || name == "only-of-type" || name == "any-link"
-                || name == "link" {
+                || name == "link" || state_pseudo(name) {
             return Filter { kind: move name, b: 1 }
         }
         fail SelectorError { kind: "pseudo", token: i - 1 }

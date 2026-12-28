@@ -17,12 +17,32 @@ priv fn enabled_target(doc: Document, id: u64, select: u64) -> bool {
 }
 
 priv fn list_box(doc: Document, select: u64) -> bool {
-    if attr(doc, select, "size") is .Some(size) {
-        let n = std.num.parse_u64(size) catch {
-            std.Malformed {} => return false
-            std.Overflow {} => return false
-        }
-        return n > 1
+    html_integer(field(doc, select, "size"), 0, 2147483647, 0) > 1
+}
+
+// Port of ElementListIterator::Advance in html/forms/option_list.cc.
+// Copyright 2016 The Chromium Authors. See licenses/Chromium.txt.
+// A preorder interval replaces NextSkippingChildren. Skip subtrees owned
+// by other controls, as well as copies in selectedcontent.
+priv fn next_option(doc: Document, select: u64, previous_id: u64) -> u64 {
+    let i = if previous_id == 0 { select + 1 } else { subtree_end(doc, previous_id) }
+    while i < subtree_end(doc, select) {
+        if html_element(doc, i, "option") { return i }
+        if html_element(doc, i, "select") || html_element(doc, i, "datalist")
+                || html_element(doc, i, "selectedcontent") {
+            i = subtree_end(doc, i)
+        } else { i += 1 }
+    }
+    0
+}
+
+priv fn option_disabled(doc: Document, option: u64) -> bool {
+    if attr(doc, option, "disabled").is_some() { return true }
+    let i = parent(doc, option)
+    while i != 0 {
+        if html_element(doc, i, "optgroup") { return attr(doc, i, "disabled").is_some() }
+        if html_element(doc, i, "select") || html_element(doc, i, "datalist") { break }
+        i = parent(doc, i)
     }
     false
 }
@@ -30,22 +50,11 @@ priv fn list_box(doc: Document, select: u64) -> bool {
 priv fn chosen(doc: Document, select: u64) -> u64 {
     let fallback: u64 = 0
     let selected: u64 = 0
-    let i = select + 1
-    while i < doc.nodes[select].end.to_u64() {
-        if html_element(doc, i, "select") || html_element(doc, i, "datalist")
-                || html_element(doc, i, "selectedcontent") {
-            i = doc.nodes[i].end.to_u64()
-            continue
-        }
-        if html_element(doc, i, "option") {
-            if attr(doc, i, "selected").is_some() { selected = i }
-            let group = parent(doc, i)
-            let disabled = html_element(doc, group, "optgroup") && attr(doc, group, "disabled").is_some()
-            if fallback == 0 && !disabled && attr(doc, i, "disabled").is_none() { fallback = i }
-            i = doc.nodes[i].end.to_u64()
-            continue
-        }
-        i += 1
+    let i = next_option(doc, select, 0)
+    while i != 0 {
+        if attr(doc, i, "selected").is_some() { selected = i }
+        if fallback == 0 && !option_disabled(doc, i) { fallback = i }
+        i = next_option(doc, select, i)
     }
     if selected != 0 || list_box(doc, select) { return selected }
     fallback

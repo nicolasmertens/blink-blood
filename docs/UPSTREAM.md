@@ -210,3 +210,15 @@ separately. No WPT data files are redistributed. Only the HTML data and
 context fields are used, and scripting-on cases are excluded. Both passes
 compare against the running browser. Counts are separate to avoid counting
 their overlapping examples as independent evidence.
+
+## Form controls
+
+`html/forms/option_list.cc/h` contributes the forward option traversal used
+by selected content, option queries and control descriptions. The preorder
+end index implements the skip-children operation. The immutable form owner,
+radio groups, first legend exception, initial selectedness and selector
+policies are independent implementations based on the [HTML form elements
+standard](https://html.spec.whatwg.org/multipage/form-elements.html) and
+[Selectors Level 4](https://www.w3.org/TR/selectors-4/). They are checked
+against DOM properties and selector results on inert synthetic documents.
+There is no event processing, validation, focus, editing or submission.

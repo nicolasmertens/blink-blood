@@ -1,0 +1,84 @@
+namespace blink
+
+@derive(std.Json)
+pub struct Choice {
+    pub id: u64
+    pub label: str
+    pub selected: bool
+    pub disabled: bool
+}
+
+@derive(std.Json)
+pub struct Control {
+    pub id: u64
+    pub owner: u64
+    pub kind: str
+    pub name: str
+    pub label: str
+    pub disabled: bool
+    pub required: bool
+    pub checked: bool
+    pub options: Vec<Choice> = []
+}
+
+priv fn option_label(doc: Document, id: u64) -> str {
+    if attr(doc, id, "label") is .Some(label) {
+        if !label.is_empty() { return label.to_owned() }
+    }
+    let out = ""
+    let start = doc.nodes[id].first_byte.to_u64()
+    let i = id + 1
+    while i < subtree_end(doc, id) {
+        if html_element(doc, i, "script") {
+            out.push(doc.text[start..doc.nodes[i].first_byte.to_u64()])
+            start = doc.nodes[i].last_byte.to_u64()
+            i = subtree_end(doc, i)
+        } else { i += 1 }
+    }
+    out.push(doc.text[start..doc.nodes[id].last_byte.to_u64()])
+    normalize_space(out)
+}
+
+/// Inspect initial control state without reading input value attributes or
+/// constructing a submission. The form owner is an element ID, zero when
+/// absent. Name is the HTML name attribute. Label uses the snapshot policy.
+pub fn controls(doc: Document) -> Vec<Control> fails { Limit } {
+    let states = control_states(doc)
+    let reading = read_body(doc, [])?
+    let names = name_index(doc, reading)
+    let out: Vec<Control> = []
+    let size: u64 = 0
+    let records: u64 = 0
+    for id in 1..doc.nodes.len() {
+        let n = tag_name(doc, id)
+        if doc.nodes[id].ns != 0 || !is_field(n) { continue }
+        let kind = control_type(doc, id)
+        if kind == "hidden" { continue }
+        let state = states[id]
+        let label = item_name(doc, id, names, reading)?
+        let name = field(doc, id, "name")
+        size += name.len() + label.len()
+        records += 1
+        if size > 16777216 || records > 65536 { fail Limit { kind: "controls" } }
+        let field = Control {
+            id, owner: state.owner, kind: move kind, name: move name, label: move label
+            disabled: state.disabled, required: state.required, checked: state.checked
+        }
+        if n == "select" {
+            let item = next_option(doc, id, 0)
+            while item != 0 {
+                let description = option_label(doc, item)
+                size += description.len()
+                records += 1
+                if size > 16777216 || records > 65536 { fail Limit { kind: "options" } }
+                field.options.push(Choice {
+                    id: item, label: move description
+                    selected: states[item].checked, disabled: states[item].disabled
+                })
+                item = next_option(doc, id, item)
+            }
+        }
+        out.push(move field)
+    }
+    out
+}
