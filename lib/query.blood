@@ -84,8 +84,8 @@ priv fn match_one(doc: Document, id: u64, f: Filter, masks: Vec<Vec<u8>>) -> boo
         "first-child" => previous(doc, id) == 0
         "last-child" => next_sibling(doc, id) == 0
         "only-child" => previous(doc, id) == 0 && next_sibling(doc, id) == 0
-        "root" => id == 1
-        "scope" => id == 1
+        "root" => id == 1 && !doc.fragment
+        "scope" => id == 1 && !doc.fragment
         "not" => masks[f.group - 1][id] == 0
         "link" => link_element(doc, id)
         "any-link" => link_element(doc, id)
@@ -113,9 +113,9 @@ priv fn positions(doc: Document, f: Filter, masks: Vec<Vec<u8>>, back: bool, mut
     let typed = f.kind.ends_with("of-type")
     let by_name = std.Map.new<str, i64>()
     for up in 0..doc.nodes.len() {
-        if up != 0 && doc.nodes[up].last == 0 { continue }
+        if doc.nodes[up].last == 0 { continue }
         let id = up + 1
-        if back && up != 0 { id = doc.nodes[up].last.to_u64() }
+        if back { id = doc.nodes[up].last.to_u64() }
         let index: i64 = 0
         if typed { by_name.clear() }
         while id != 0 {

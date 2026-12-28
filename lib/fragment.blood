@@ -1,0 +1,96 @@
+// Port of the context adjustment and insertion-mode reset rules from
+// html_tree_builder.cc and html_tokenizer.cc. See licenses/Blink.txt.
+// Copyright (C) 2010 Google, Inc. All Rights Reserved.
+// Copyright (C) 2011, 2014 Apple Inc. All rights reserved.
+namespace blink
+
+// The context affects parsing but is not part of the resulting fragment.
+// Keep a temporary root as a stack boundary and remove it after flattening.
+priv fn begin_fragment(mut t: Tree, context: str) fails { Limit } {
+    if context.is_empty() || context.len() > 256 { fail Limit { kind: "context" } }
+    let ns: u8 = 0
+    let at: u64 = 0
+    if context.starts_with("svg ") {
+        ns = SVG
+        at = 4
+    } else if context.starts_with("math ") {
+        ns = MATH
+        at = 5
+    }
+    if at == context.len() || !alpha(context.byte(at)) { fail Limit { kind: "context" } }
+    for i in at..context.len() {
+        let c = context.byte(i)
+        if !alpha(c) && !digit(c) && c != '-' && c != '_' && c != ':' { fail Limit { kind: "context" } }
+    }
+    let name = std.text.ascii_lower_str(context[at..].clone())
+    t.context = name.clone()
+    t.standards = true
+    t.frames_ok = false
+    let root = if ns == SVG { svg_tag(name) } else if ns == MATH { name.clone() } else { "#fragment" }
+    append_element(mut t, root, 0, 0)?
+    t.doc.nodes[1].ns = ns
+    if ns != 0 || name != "html" {
+        t.head = 1
+        t.body = 1
+        t.frames = ns == 0 && name == "frameset"
+    } else {
+        t.frames_ok = true
+    }
+}
+
+priv fn unroot(move doc: Document) -> Document fails { Limit } {
+    let _ = doc.nodes.remove(0) catch { NotFound {} => fail Limit { kind: "root" } }
+    doc.fragment = true
+    doc.nodes[0].name = ""
+    doc.nodes[0].ns = 0
+    doc.nodes[0].base = 0
+    doc.nodes[0].count = 0
+    for node in mut doc.nodes {
+        if node.parent > 0 { node.parent -= 1 }
+        if node.previous > 0 { node.previous -= 1 }
+        if node.last > 0 { node.last -= 1 }
+        node.end -= 1
+    }
+    doc
+}
+
+priv fn fragment_table(mut t: Tree, name: str) -> bool fails { Limit } {
+    let cell = name == "td" || name == "th"
+    if t.context == "table" {
+        while t.top > 1 {
+            let top = tag_name(t.doc, t.top)
+            if (cell || name == "tr") && group(top) && t.doc.nodes[t.top].ns == 0 { break }
+            if cell && top == "tr" && t.doc.nodes[t.top].ns == 0 { break }
+            if name == "col" && top == "colgroup" { return true }
+            close_element(mut t)
+        }
+        if (cell || name == "tr") && t.top == 1 { open_element(mut t, "tbody", 0, 0)? }
+        if cell && tag_name(t.doc, t.top) != "tr" { open_element(mut t, "tr", 0, 0)? }
+        if name == "col" { open_element(mut t, "colgroup", 0, 0)? }
+        return true
+    }
+    if group(t.context) {
+        if !cell && name != "tr" { return false }
+        while t.top > 1 {
+            if cell && html_element(t.doc, t.top, "tr") { break }
+            close_element(mut t)
+        }
+        if cell && t.top == 1 { open_element(mut t, "tr", 0, 0)? }
+        return true
+    }
+    if t.context == "tr" && cell {
+        while t.top > 1 { close_element(mut t) }
+        return true
+    }
+    if t.context == "colgroup" && name == "col" { return true }
+    t.context == "template"
+}
+
+/// Parse the children of an HTML context, "svg NAME" or "math NAME".
+/// The supplied context is absent from the returned IDs. No scripts run.
+pub fn parse_fragment(input: str, context: str) -> Document fails { Limit } {
+    if context.is_empty() { fail Limit { kind: "context" } }
+    parse_input(input, context)?
+}
+
+pub fn is_fragment(doc: Document) -> bool { doc.fragment }

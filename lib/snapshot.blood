@@ -148,7 +148,7 @@ priv fn item_url(doc: Document, id: u64) -> str {
 
 priv fn metadata(doc: Document) -> Snapshot {
     let result = Snapshot {
-        lang: field(doc, 1, "lang")
+        lang: if doc.fragment { "" } else { field(doc, 1, "lang") }
         scripts: has_scripts(doc)
         foreign: has_foreign_content(doc)
     }

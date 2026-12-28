@@ -68,7 +68,7 @@ priv fn start_frames(mut t: Tree, tag: Tag) -> bool fails { Limit } {
         }
         t.frames = true
         t.body = t.doc.nodes.len()
-    } else if tag.name != "noframes" && (t.top == 1 || (tag.name != "frame" && tag.name != "frameset")) {
+    } else if tag.name != "noframes" && ((t.top == 1 && t.context != "frameset") || (tag.name != "frame" && tag.name != "frameset")) {
         return false
     }
     let size = t.doc.attrs.len() - tag.base

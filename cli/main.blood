@@ -7,6 +7,7 @@ priv struct Request {
     op: str
     input: str
     selector: str = ""
+    context: str = ""
     ranges: bool = false
     src: str = ""
     width: f64 = 1024.0
@@ -25,6 +26,7 @@ priv fn run(req: Request) -> str {
         "text" => document(req)
         "links" => document(req)
         "tree" => document(req)
+        "dom" => document(req)
         "query" => document(req)
         "ids" => document(req)
         "srcset" => image(req)
@@ -50,6 +52,7 @@ priv fn batch() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malfo
     let scanned: u64 = 0
     while true {
         let n = std.sys.Stdio.read_in(mut buf)?
+        if n == 0 { scanned = 0 }
         let start: u64 = 0
         while scanned < buf.len() {
             let at = std.bytes.find_byte(buf, scanned, buf.len(), 10)
@@ -73,7 +76,7 @@ priv fn batch() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malfo
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        std.sys.Stdio.write_out("reader [snapshot|text|links|tree|decode|attribute|css|srcset] < input\nreader query|ids SELECTOR < page.html\nreader batch < requests.jsonl\n")?
+        std.sys.Stdio.write_out("reader [snapshot|text|links|tree|dom|decode|attribute|css|srcset] < input\nreader query|ids SELECTOR < page.html\nreader batch < requests.jsonl\n")?
         return 0
     }
     if args.len() == 1 && args[0] == "--version" {

@@ -23,7 +23,7 @@ priv fn append_data(mut t: Tree, value: str, raw: bool, references: bool) fails 
         append_data(mut t, decoded, raw, false)?
         return
     }
-    if t.frames && !raw {
+    if (t.frames || (t.top == 1 && t.context == "colgroup")) && !raw {
         let whitespace = ""
         for i in 0..value.len() {
             let b = value.byte(i)
@@ -91,6 +91,10 @@ priv fn emit_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
         return raw
     }
     if foreign_tag(mut t, tag)? { return false }
+    if t.top == 1 && t.context == "colgroup" && tag.name != "col" && tag.name != "template" {
+        t.doc.attrs.truncate(tag.base)
+        return false
+    }
     if tag.closing {
         end_tag(mut t, tag.name)?
         return false
@@ -104,13 +108,21 @@ priv fn emit_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
 
 // A completed input lets each state consume an entire run without suspending.
 // A less-than sign that cannot start markup is reconsumed as literal data.
-priv fn parse_normalized(s: str) -> Document fails { Limit } {
+priv fn parse_normalized(s: str, context: str) -> Document fails { Limit } {
     let t = Tree { doc: Document {
         nodes: [Node { name: "" }]
         attrs: []
         text: std.text.with_capacity(s.len() / 4)
     } }
     let pos: u64 = 0
+    if !context.is_empty() {
+        begin_fragment(mut t, context)?
+        if t.doc.nodes[1].ns == 0 && is_raw(t.context) {
+            let rcdata = t.context == "title" || t.context == "textarea"
+            append_data(mut t, s, true, rcdata)?
+            pos = s.len()
+        }
+    }
     while pos < s.len() {
         let opening = s.byte(pos) == '<' && pos + 1 < s.len()
         if opening {
@@ -151,17 +163,20 @@ priv fn parse_normalized(s: str) -> Document fails { Limit } {
     t.doc.standards = t.standards
     let copy = t.copy_selection
     let doc = flatten(move t)?
-    if copy { return clone_selection(move doc)? }
+    if copy { doc = clone_selection(move doc)? }
+    if !context.is_empty() { return unroot(move doc)? }
     doc
 }
 
 /// Parse a complete UTF-8 HTML document with scripting off. No resources
 /// are loaded. This is a bounded static subset, not a sanitizer.
-pub fn parse(input: str) -> Document fails { Limit } {
+pub fn parse(input: str) -> Document fails { Limit } { parse_input(input, "")? }
+
+priv fn parse_input(input: str, context: str) -> Document fails { Limit } {
     if input.len() > 8388608 { fail Limit { kind: "input" } }
     if input.contains("\r") {
         let normalized = input.replace("\r\n", "\n").replace("\r", "\n")
-        return parse_normalized(normalized)?
+        return parse_normalized(normalized, context)?
     }
-    parse_normalized(input)?
+    parse_normalized(input, context)?
 }

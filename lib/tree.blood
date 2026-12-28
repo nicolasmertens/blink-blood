@@ -97,7 +97,7 @@ priv fn group(name: str) -> bool {
 // tbody, tr and colgroup elements. construction.blood handles foster placement.
 priv fn table_start(mut t: Tree, name: str) -> bool fails { Limit } {
     let table = in_scope(t, "table")
-    if table == 0 { return false }
+    if table == 0 { return fragment_table(mut t, name)? }
     if name == "caption" || name == "colgroup" || name == "col" || group(name) {
         if name == "col" && tag_name(t.doc, t.top) == "colgroup" { return true }
         while t.top > table { close_element(mut t) }
@@ -122,6 +122,7 @@ priv fn in_body(mut t: Tree, name: str) -> bool fails { Limit } {
     }
     if name == "frame" { return false }
     if name == "table" {
+        if t.context == "table" && in_scope(t, "table") == 0 && in_scope(t, "td") == 0 && in_scope(t, "th") == 0 { return false }
         let i = t.top
         while i > t.body {
             let current = tag_name(t.doc, i)
@@ -169,6 +170,7 @@ priv fn in_body(mut t: Tree, name: str) -> bool fails { Limit } {
 priv fn start_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
     let n = t.doc.attrs.len() - tag.base
     let name = tag.name
+    if !t.context.is_empty() && t.context != "html" && (name == "html" || name == "body" || name == "head") { return false }
     if tag_name(t.doc, t.top) == "colgroup" && name != "col" && name != "template" {
         close_element(mut t)
     }

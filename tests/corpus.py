@@ -10,7 +10,7 @@ SHA256 = '37d2a0619856234e0631cfb08cf77f32420cba07ad4f3b3871ea991126cc5b57'
 REVISION = '9329e64694e7835d0dcff9811e22856ef6ad16f9'
 
 
-def load(path):
+def load(path, fragments=False):
     if hashlib.sha256(path.read_bytes()).hexdigest() != SHA256:
         raise ValueError(f'expected html5lib-tests {REVISION}')
     cases = []
@@ -27,12 +27,13 @@ def load(path):
                 data = data[1:]
                 if not marker:
                     raise ValueError(f'missing data terminator in {member.name}')
-                if '\n#document-fragment\n' in tail or '\n#script-on\n' in tail:
+                context = tail.partition('\n#document-fragment\n')[2].split('\n', 1)[0]
+                if (context and not fragments) or '\n#script-on\n' in tail:
                     skipped += 1
                     continue
-                cases.append({'id': f'{parts[2]}:{n}', 'input': data})
+                cases.append({'id': f'{parts[2]}:{n}', 'input': data, 'context': context})
     return {'skipped': skipped, 'cases': cases}
 
 
 if __name__ == '__main__':
-    print(json.dumps(load(Path(sys.argv[1]))))
+    print(json.dumps(load(Path(sys.argv[1]), '--fragments' in sys.argv)))

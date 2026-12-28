@@ -43,7 +43,9 @@ priv fn document(req: Request) -> str {
 }
 
 priv fn project(req: Request) -> str fails { blink.Limit } {
-    let doc = blink.parse(req.input)?
+    let doc = if req.context.is_empty() { blink.parse(req.input)? }
+              else { blink.parse_fragment(req.input, req.context)? }
+    if req.op == "dom" { return mixed(doc) }
     if req.op == "snapshot" { return std.json.encode(blink.snapshot(doc)?) }
     if req.op == "text" { return std.json.encode(blink.reading_text(doc)?) }
     if req.op == "links" { return std.json.encode(blink.links(doc)?) }
@@ -63,4 +65,39 @@ priv fn project(req: Request) -> str fails { blink.Limit } {
     let ids: Vec<u64> = []
     for id in 1..=blink.count(doc) { ids.push(id) }
     rows(doc, ids)
+}
+
+@derive(std.Json)
+priv struct Element {
+    tag: str
+    ns: str
+    attributes: Vec<blink.Attribute>
+    children: Vec<blink.Child>
+}
+
+@derive(std.Json)
+priv struct Content {
+    children: Vec<blink.Child>
+    elements: Vec<Element>
+}
+
+priv fn mixed(doc: blink.Document) -> str {
+    if blink.count(doc) > 32768 { return r#"{"error":"output"}"# }
+    let out = Content { children: blink.children(doc, 0), elements: [] }
+    let size: u64 = 0
+    for id in 1..=blink.count(doc) {
+        let attrs: Vec<blink.Attribute> = []
+        for a in blink.attributes(doc, id) {
+            size += a.name.len() + a.value.len() + 32
+            if size > 16777216 { return r#"{"error":"output"}"# }
+            attrs.push(a.clone())
+        }
+        out.elements.push(Element {
+            tag: blink.tag_name(doc, id).to_owned()
+            ns: blink.namespace_uri(doc, id).to_owned()
+            attributes: move attrs
+            children: blink.children(doc, id)
+        })
+    }
+    std.json.encode(out)
 }

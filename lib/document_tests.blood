@@ -108,3 +108,33 @@ test "doctype changes implicit paragraph closure around tables" {
     assert parent(modern, 5) == 3
     assert parent(quirks, 5) == 4
 }
+
+test "fragment contexts do not appear in the child index" {
+    let doc = parse_fragment("lead<tr><td>A<td>B</tr>tail", "table")?
+    assert is_fragment(doc)
+    assert tag_name(doc, 1) == "tbody"
+    assert tag_name(doc, 2) == "tr"
+    assert parent(doc, 1) == 0
+    assert text_content(doc, 4) == "B"
+    let nodes = children(doc, 0)
+    assert nodes.len() == 3
+    assert nodes[0].text == "lead"
+    assert nodes[1].id == 1
+    assert nodes[2].text == "tail"
+    let html = parse_fragment("<span>A</span><em>B</em> C", "div")?
+    assert count(html) == 2 && last_child(html, 0) == 2
+    assert query(html, ":root")?.is_empty()
+    assert query(html, ":nth-last-child(2)")?[0] == 1
+    assert reading_text(html)? == "AB C"
+}
+
+test "raw and foreign fragment modes and ordered mixed content" {
+    let raw = parse_fragment("x &amp; <a>", "textarea")?
+    assert children(raw, 0)[0].text == "x & <a>"
+    let svg = parse_fragment("<path/><foreignObject><p>text</p></foreignObject>", "svg svg")?
+    assert namespace_uri(svg, 1) == "http://www.w3.org/2000/svg"
+    assert namespace_uri(svg, 3) == "http://www.w3.org/1999/xhtml"
+    let doc = parse("<p>A<!--c-->B<b>x</b>y")?
+    let list = children(doc, 4)
+    assert list.len() == 3 && list[0].text == "AB" && list[1].id == 5 && list[2].text == "y"
+}

@@ -94,7 +94,8 @@ priv fn read_body(doc: Document) -> Reading fails { Limit } {
     let body = for i in 1..doc.nodes.len() {
         if html_element(doc, i, "body") { break i }
     } else { 0 }
-    if body == 0 { return result }
+    if doc.fragment { body = 0 }
+    else if body == 0 { return result }
     let id = body
     let at = doc.nodes[id].first_byte.to_u64()
     let entering = true

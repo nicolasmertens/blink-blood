@@ -141,3 +141,14 @@ from the same CSV. The two original C++ functions run without the Chromium
 build system, allocator or renderer. Their behavior can be checked against
 the separate real-browser tests. The C++ files and generated include files
 are not compiled into any Blood output.
+
+## Fragments and mixed content
+
+The adjusted context and insertion-mode reset in html_tree_builder.cc
+drive fragment parsing. A temporary stack boundary stands in for the
+context element. Its children become top-level elements and text. This
+supports script-inert HTML, SVG and MathML contexts without any ancestor
+state from a live document. The optional DOM comparison uses detached
+elements in a standards-mode document, matching its ordered text runs,
+element namespaces and attributes. Contiguous text is coalesced even across
+ignored comments. Template content is separate from document children.

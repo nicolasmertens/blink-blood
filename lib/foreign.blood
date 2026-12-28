@@ -70,11 +70,11 @@ priv fn foreign_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
     if ns == 0 { return false }
     if tag.closing {
         if tag.name == "p" || tag.name == "br" {
-            while foreign_text(t) { close_element(mut t) }
+            while t.top > 1 && foreign_text(t) { close_element(mut t) }
             return false
         }
         let i = t.top
-        while t.doc.nodes[i].ns != 0 {
+        while i > 1 && t.doc.nodes[i].ns != 0 {
             if std.text.eq_ignore_ascii_case(tag_name(t.doc, i), tag.name) {
                 close_through(mut t, i)
                 return true
@@ -90,7 +90,7 @@ priv fn foreign_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
         if !special { return false }
     }
     if breakout(t, tag) {
-        while foreign_text(t) { close_element(mut t) }
+        while t.top > 1 && foreign_text(t) { close_element(mut t) }
         return false
     }
     insert_foreign(mut t, tag, ns)?

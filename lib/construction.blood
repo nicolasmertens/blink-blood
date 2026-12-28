@@ -71,6 +71,11 @@ priv fn permitted_child(t: Tree, name: str, base: u64) -> bool {
 priv fn place(mut t: Tree, owner: u64, piece: Piece, foster: bool) fails { Limit } {
     if foster {
         let table = in_scope(t, "table")
+        if table == 0 && !t.context.is_empty() {
+            t.branches[1].children.push(piece)
+            if piece.id != 0 { t.branches[piece.id].owner = 1 }
+            return
+        }
         if table != 0 {
             let outer = t.branches[table].owner
             let i = t.branches[outer].children.len()

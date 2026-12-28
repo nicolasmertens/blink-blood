@@ -22,6 +22,7 @@ pub struct Document {
     priv foreign: bool = false
     priv scripts: bool = false
     priv standards: bool = false
+    priv fragment: bool = false
 }
 
 /// Element IDs start at 1. Zero is the absent parent or sibling.
@@ -82,6 +83,7 @@ priv struct Tree {
     templates: u64 = 0
     inert: Vec<Inert> = []
     copy_selection: bool = false
+    context: str = ""
     tag_bytes: u64 = 0
     skip_lf: bool = false
     frames: bool = false
@@ -125,12 +127,12 @@ priv fn close_element(mut t: Tree) {
 }
 
 pub fn first_child(doc: Document, id: u64) -> u64 {
-    if id == 0 || id >= doc.nodes.len() || doc.nodes[id].last == 0 { return 0 }
+    if id >= doc.nodes.len() || doc.nodes[id].last == 0 { return 0 }
     id + 1
 }
 
 pub fn last_child(doc: Document, id: u64) -> u64 {
-    if id == 0 || id >= doc.nodes.len() { return 0 }
+    if id >= doc.nodes.len() { return 0 }
     doc.nodes[id].last.to_u64()
 }
 
@@ -148,3 +150,30 @@ pub fn namespace_uri(doc: Document, id: u64) -> view str from {} {
 }
 
 pub fn quirks_mode(doc: Document) -> bool { !doc.standards }
+
+/// Adjacent text is coalesced, including across skipped comments.
+/// An element child has a nonzero ID. Text children have ID zero.
+@derive(std.Json, Eq)
+pub struct Child {
+    pub id: u64 = 0
+    pub text: str = ""
+}
+
+/// Direct mixed content in source order after tree repair. Pass zero for
+/// the document or fragment container. Only the requested level is copied.
+pub fn children(doc: Document, id: u64) -> Vec<Child> {
+    let result: Vec<Child> = []
+    if id >= doc.nodes.len() { return result }
+    let at = doc.nodes[id].first_byte.to_u64()
+    let end = if id == 0 { doc.text.len() } else { doc.nodes[id].last_byte.to_u64() }
+    let kid = first_child(doc, id)
+    while kid != 0 {
+        let from = doc.nodes[kid].first_byte.to_u64()
+        if at < from { result.push(Child { text: doc.text[at..from].clone() }) }
+        result.push(Child { id: kid })
+        at = doc.nodes[kid].last_byte.to_u64()
+        kid = next_sibling(doc, kid)
+    }
+    if at < end { result.push(Child { text: doc.text[at..end].clone() }) }
+    result
+}
