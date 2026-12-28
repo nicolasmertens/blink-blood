@@ -39,10 +39,11 @@ export function contentProjection(cases) {
   return cases.map(one);
 }
 
+const web = process.argv.includes('--wpt');
 const {cases,skipped} = JSON.parse(execFileSync('python3',
-  ['tests/corpus.py', process.argv[2], '--fragments'],{encoding:'utf8'}));
-assert.equal(cases.length,1784);
-assert.equal(cases.filter(c=>c.context).length,192);
+  ['tests/corpus.py', process.argv[2], web?'--wpt':'--fragments'],{encoding:'utf8'}));
+assert.equal(cases.length,web?1945:1784);
+assert.equal(cases.filter(c=>c.context).length,web?206:192);
 assert.equal(skipped,8);
 const chrome = new Chrome();
 const expected = [];

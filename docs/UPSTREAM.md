@@ -200,3 +200,13 @@ The row-group clipping and next available column rules follow
 The port stores an expiration row per occupied column, preserving spans
 without expanding cells into a rectangular array. It handles HTML table
 structure only. It does not infer a table from CSS or compute pixel sizes.
+
+## Current browser parsing samples
+
+[The WPT manifest](wpt.sha256) identifies the non-scripted `.dat` files
+in Chromium at the same commit, in `html/syntax/parsing/resources`. Many
+are also in the older html5lib-tests archive. The verifier fetches the data
+separately. No WPT data files are redistributed. Only the HTML data and
+context fields are used, and scripting-on cases are excluded. Both passes
+compare against the running browser. Counts are separate to avoid counting
+their overlapping examples as independent evidence.

@@ -5,6 +5,7 @@ import {batch, compare} from './common.mjs';
 // Compare structure as well as output. A flattened-text check would miss
 // a bad parent link, discarded duplicate, extra template child or fake tag.
 const samples = [
+  '<!doctype html><!doctype foo><p>A<table>', '<!doctype foo><!doctype html><p>A<table>',
   '', '   ', '<!DOCTYPE html>', 'Hello', '\r\nhello\n', '1 < 2 & 3 > 2',
   '<html lang=EN><head><title> Pic &amp; text </title></head><body id=main>Hi',
   '<meta name="color" content=#abcdef><link rel=canonical href="about:blank"><h1>Title',

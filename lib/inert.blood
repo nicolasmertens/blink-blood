@@ -10,7 +10,13 @@ priv struct Inert {
 }
 
 priv fn in_cdata(t: Tree) -> bool {
-    if t.templates == 0 { return foreign_text(t) }
+    // CDATA eligibility follows the namespace, even at an integration
+    // point where character replacement follows HTML rules.
+    if t.templates == 0 { return t.doc.nodes[t.top].ns != 0 }
+    !t.inert.is_empty() && t.inert[t.inert.len() - 1].ns != 0
+}
+
+priv fn inert_foreign(t: Tree) -> bool {
     if t.inert.is_empty() { return false }
     let i = t.inert.len() - 1
     t.inert[i].ns != 0 && !t.inert[i].integration
@@ -38,14 +44,14 @@ priv fn inert_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
         }
         return false
     }
-    if in_cdata(t) && breakout(t, tag) {
-        while in_cdata(t) {
+    if inert_foreign(t) && breakout(t, tag) {
+        while inert_foreign(t) {
             let last = t.inert.len() - 1
             t.inert.truncate(last)
         }
     }
     let ns: u8 = 0
-    if in_cdata(t) { ns = t.inert[t.inert.len() - 1].ns }
+    if inert_foreign(t) { ns = t.inert[t.inert.len() - 1].ns }
     else if n == "svg" { ns = SVG }
     else if n == "math" { ns = MATH }
     if (ns == 0 && empty_tag(n)) || (ns != 0 && tag.slash) { return false }

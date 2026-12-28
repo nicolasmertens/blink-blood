@@ -201,7 +201,9 @@ priv fn start_tag(mut t: Tree, tag: Tag) -> bool fails { Limit } {
         t.body = t.top
         return true
     }
-    if t.frames_ok && blocks_frameset(t, name, tag.base) { t.frames_ok = false }
+    if t.frames_ok && blocks_frameset(t, name, tag.base) && (name != "template" || t.body != 0) {
+        t.frames_ok = false
+    }
     if t.body == 0 && head_tag(name) {
         ensure_head(mut t)?
         if name == "noscript" && tag_name(t.doc, t.top) == "noscript" { return false }
@@ -290,6 +292,14 @@ priv fn end_tag(mut t: Tree, name: str) fails { Limit } {
     }
     if formatting(name) {
         adopt(mut t, name)?
+    } else if name == "marquee" || name == "applet" || name == "object" {
+        // These markers are cleared by an explicit in-scope end tag.
+        // Popping the stack to the table boundary leaves them in place.
+        let id = in_scope(t, name)
+        if id != 0 {
+            close_through(mut t, id)
+            clear_marker(mut t)
+        }
     } else if breaks_paragraph(name) || marker(name) || group(name) || name == "tr" || name == "button" || name == "select" {
         close_named(mut t, name)
     } else {

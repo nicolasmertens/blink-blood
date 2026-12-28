@@ -35,8 +35,8 @@ def verify_file(path, digest, url, fetch):
     return data
 
 
-def inputs():
-    for line in (ROOT / 'docs/chromium.sha256').read_text().splitlines():
+def inputs(manifest='docs/chromium.sha256'):
+    for line in (ROOT / manifest).read_text().splitlines():
         digest, name = line.split('  ')
         path = PurePosixPath(name)
         if path.is_absolute() or '..' in path.parts or not re.fullmatch(r'[A-Za-z0-9._/-]+', name):
@@ -69,8 +69,14 @@ if __name__ == '__main__':
     parser.add_argument('--sources', type=Path, default=ROOT / 'build/upstream')
     parser.add_argument('--fetch', action='store_true', help='download missing pinned public inputs')
     parser.add_argument('--corpus', type=Path, help='also verify the public tree-construction archive')
+    parser.add_argument('--wpt', action='store_true', help='include the Chromium tree-construction data')
     args = parser.parse_args()
     print('Verified', verify(args.sources, args.fetch), 'Chromium sources and generated tables')
     if args.corpus:
         verify_file(args.corpus, CORPUS_DIGEST, CORPUS, args.fetch)
         print('Verified the html5lib-tests archive')
+
+    if args.wpt:
+        for name, sha in inputs('docs/wpt.sha256'):
+            verify_file(args.sources / name, sha, BASE + name, args.fetch)
+        print('Verified the WPT inputs')

@@ -116,7 +116,8 @@ priv fn append_element(mut t: Tree, name: str, base: u64, n: u64) fails { Limit 
 
 priv fn close_element(mut t: Tree) {
     let id = t.top
-    if !t.active.is_empty() && t.doc.nodes[id].ns == 0 && marker(tag_name(t.doc, id)) {
+    let name = tag_name(t.doc, id)
+    if !t.active.is_empty() && t.doc.nodes[id].ns == 0 && (name == "td" || name == "th" || name == "caption") {
         clear_marker(mut t)
     }
     let end = t.doc.nodes.len().to_u32()

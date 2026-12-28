@@ -115,11 +115,15 @@ priv fn parse_normalized(s: str, context: str) -> Document fails { Limit } {
         text: std.text.with_capacity(s.len() / 4)
     } }
     let pos: u64 = 0
+    let seen_doctype = false
     if !context.is_empty() {
         begin_fragment(mut t, context)?
         if t.doc.nodes[1].ns == 0 && is_raw(t.context) {
             let rcdata = t.context == "title" || t.context == "textarea"
-            append_data(mut t, s, true, rcdata)?
+            // RCDATA fragments start outside the tree builder's text mode.
+            if rcdata && s.contains("\x00") {
+                append_data(mut t, s.replace("\x00", ""), true, true)?
+            } else { append_data(mut t, s, true, rcdata)? }
             pos = s.len()
         }
     }
@@ -134,7 +138,8 @@ priv fn parse_normalized(s: str, context: str) -> Document fails { Limit } {
             if c == '!' || c == '?' || (c == '/' && pos + 2 < s.len() && !alpha(s.byte(pos + 2))) {
                 t.skip_lf = false
                 let end = after_markup(s, pos)
-                if t.top == 0 && doctype_at(s, pos) {
+                if t.top == 0 && !seen_doctype && doctype_at(s, pos) {
+                    seen_doctype = true
                     t.standards = standards(s, pos, end)
                 }
                 pos = end

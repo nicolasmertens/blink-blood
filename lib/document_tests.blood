@@ -138,3 +138,16 @@ test "raw and foreign fragment modes and ordered mixed content" {
     let list = children(doc, 4)
     assert list.len() == 3 && list[0].text == "AB" && list[1].id == 5 && list[2].text == "y"
 }
+
+test "integration points accept CDATA and fragments start outside text mode" {
+    let doc = parse("<svg><title><![CDATA[inside]]></title></svg><math><mtext><![CDATA[y]]></mtext></math>")?
+    assert text_content(doc, 3) == "insidey"
+    assert text_content(parse_fragment("\x00hi\x00", "textarea")?, 0) == "hi"
+    assert text_content(parse("<textarea>\x00hi\x00")?, 4) == "�hi�"
+}
+
+test "first doctype controls paragraph closure even with a second declaration" {
+    let standard = parse("<!doctype html><!doctype foo><p>A<table>")?
+    let quirks = parse("<!doctype foo><!doctype html><p>A<table>")?
+    assert parent(standard, 5) == 3 && parent(quirks, 5) == 4
+}
