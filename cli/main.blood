@@ -101,7 +101,7 @@ priv fn batch() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError, std.Malfo
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
     let args = std.os.args()
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        std.sys.Stdio.write_out("reader [snapshot|styled|styles|text|links|controls|tables|tree|dom|tokens|decode|attribute|css|length|media|sizes|srcset|images] < input\nreader query|ids|first [ID] SELECTOR < page.html\nreader closest|matches ID SELECTOR < page.html\nreader inner|outer [ID] < page.html\nreader batch < requests.jsonl\n")?
+        std.sys.Stdio.write_out("reader [snapshot|styled|styles|text|links|controls|tables|tree|dom|tokens|decode|attribute|css|length|media|sizes|srcset|images] < input\nreader query|ids|first [ID] SELECTOR < page.html\nreader closest|matches ID SELECTOR < page.html\nreader inner|outer [ID] < page.html\nreader saved [CHARSET] < file.html\nreader batch < requests.jsonl\n")?
         return 0
     }
     if args.len() == 1 && args[0] == "--version" {
@@ -110,6 +110,20 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError
     }
     if args.len() == 1 && args[0] == "batch" { return batch()? }
     let op = if args.len() == 0 { "snapshot" } else { args[0].clone() }
+    if op == "saved" && args.len() <= 2 {
+        let data = std.sys.Stdio.read_all_bytes(8388608)?
+        let transport = if args.len() == 2 { args[1].clone() } else { "" }
+        let line = saved(data, transport) catch {
+            blink.Limit { kind } => {
+                let error = r#"{"error":"limit","kind":"# .concat(std.json.encode(kind)).concat("}\n")
+                std.sys.Stdio.write_out(error)?
+                return 2
+            }
+        }
+        line.push("\n")
+        std.sys.Stdio.write_out(line)?
+        return 0
+    }
     let relative = op == "closest" || op == "matches"
     let query = op == "query" || op == "ids" || op == "first" || relative
     let markup = op == "inner" || op == "outer"

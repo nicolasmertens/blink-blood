@@ -11,6 +11,7 @@ core=build/upstream/third_party/blink/renderer/core
 archive=build/tree.tar.gz
 python3 tools/upstream.py --corpus "$archive" --wpt
 node tests/protocol.mjs
+node tests/bytes.mjs
 node tests/entities.mjs
 node tests/tokens.mjs "$archive"
 node tests/html.mjs

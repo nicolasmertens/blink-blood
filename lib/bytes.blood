@@ -1,0 +1,85 @@
+// Complete-buffer decoding for a small, explicit set of HTML encodings.
+// Decoding happens before CR/LF preprocessing and character references.
+namespace blink
+
+pub struct DecodedHtml {
+    pub encoding: str
+    pub source: str
+    pub text: str
+}
+
+priv fn western(data: [u8]) -> str {
+    let out = std.text.with_capacity(data.len())
+    for byte in data {
+        if byte >= 128 && byte <= 159 { std.text.push_scalar(mut out, C1[byte.to_u64() - 128]) }
+        else { std.text.push_scalar(mut out, byte.to_u32()) }
+    }
+    out
+}
+
+priv fn word16(data: [u8], i: u64, le: bool) -> u32 {
+    let a = data[i].to_u32()
+    let b = data[i + 1].to_u32()
+    if le { return a + 256 * b }
+    b + 256 * a
+}
+
+priv fn utf16(data: [u8], le: bool) -> str {
+    let out = std.text.with_capacity(data.len())
+    let i: u64 = 0
+    while i + 1 < data.len() {
+        let a = word16(data, i, le)
+        i += 2
+        if a >= 0xd800 && a <= 0xdbff && i + 1 < data.len() {
+            let b = word16(data, i, le)
+            if b >= 0xdc00 && b <= 0xdfff {
+                std.text.push_scalar(mut out, 0x10000 + (a - 0xd800) * 1024 + (b - 0xdc00))
+                i += 2
+                continue
+            }
+        }
+        if a >= 0xd800 && a <= 0xdfff { std.text.push_scalar(mut out, 0xfffd) }
+        else { std.text.push_scalar(mut out, a) }
+    }
+    if i != data.len() { std.text.push_scalar(mut out, 0xfffd) }
+    out
+}
+
+/// Read a complete saved HTML file. A byte-order mark overrides a supplied
+/// transport charset. With neither, check meta declarations and then fall
+/// back to strict UTF-8. Unrecognized declared encodings fail explicitly.
+pub fn decode_html(bytes: [u8], transport: str) -> DecodedHtml fails { Limit } {
+    if bytes.len() > 8388608 { fail Limit { kind: "input" } }
+    let start: u64 = 0
+    let label = ""
+    let source = "bom"
+    if bytes.len() >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf {
+        label = "UTF-8"
+        start = 3
+    } else if bytes.len() >= 2 && bytes[0] == 0xff && bytes[1] == 0xfe {
+        label = "UTF-16LE"
+        start = 2
+    } else if bytes.len() >= 2 && bytes[0] == 0xfe && bytes[1] == 0xff {
+        label = "UTF-16BE"
+        start = 2
+    } else {
+        label = encoding_label(transport)
+        source = "transport"
+        if label.is_empty() {
+            label = sniff_meta(bytes)?
+            source = "meta"
+        }
+        if label.is_empty() {
+            label = "UTF-8"
+            source = "fallback"
+        }
+    }
+    let data = bytes[start..]
+    let text = if label == "UTF-8" {
+        std.text.from_utf8_slice(data) catch { std.Malformed {} => fail Limit { kind: "utf-8" } }
+    } else if label == "windows-1252" { western(data) }
+    else if label == "UTF-16LE" || label == "UTF-16BE" { utf16(data, label == "UTF-16LE") }
+    else { fail Limit { kind: "encoding" } }
+    if text.len() > 8388608 { fail Limit { kind: "decoded" } }
+    DecodedHtml { encoding: move label, source: move source, text: move text }
+}

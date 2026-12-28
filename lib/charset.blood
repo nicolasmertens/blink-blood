@@ -1,0 +1,109 @@
+// Port of HTMLMetaCharsetParser::CheckForMetaCharset, ExtractCharset and
+// EncodingFromMetaAttributes. Copyright (C) 2010 Google Inc. and Apple Inc.
+// All rights reserved. See licenses/Blink.txt.
+namespace blink
+
+priv fn extract_charset(s: str) -> str {
+    let v = std.text.ascii_lower_str(s)
+    let i: u64 = 0
+    while i < v.len() {
+        let start = std.bytes.find(v, i, v.len(), "charset")
+        if start == v.len() { return "" }
+        i = start + 7
+        while i < v.len() && v.byte(i) <= ' ' { i += 1 }
+        if peek(v, i) != '=' { continue }
+        i += 1
+        while i < v.len() && v.byte(i) <= ' ' { i += 1 }
+        let quote = peek(v, i)
+        if quote == 34 || quote == 39 {
+            i += 1
+            let stop = std.bytes.find_byte(v, i, v.len(), quote)
+            if stop == v.len() { return "" }
+            return v[i..stop].clone()
+        }
+        let end = i
+        while end < v.len() {
+            let b = v.byte(end)
+            if b <= ' ' || b == 34 || b == 39 || b == ';' { break }
+            end += 1
+        }
+        return v[i..end].clone()
+    }
+    ""
+}
+
+priv fn encoding_label(s: str) -> str {
+    let name = std.text.ascii_lower_str(normalize_space(s))
+    if name == "utf-8" || name == "utf8" || name == "unicode-1-1-utf-8"
+            || name == "unicode11utf8" || name == "unicode20utf8" || name == "x-unicode20utf8" {
+        return "UTF-8"
+    }
+    if name == "windows-1252" || name == "cp1252" || name == "x-cp1252" || name == "ascii"
+            || name == "us-ascii" || name == "latin1" || name == "l1" || name == "iso-8859-1"
+            || name == "iso8859-1" || name == "iso88591" || name == "iso_8859-1"
+            || name == "iso_8859-1:1987" || name == "iso-ir-100" || name == "ansi_x3.4-1968"
+            || name == "csisolatin1" || name == "ibm819" || name == "cp819" {
+        return "windows-1252"
+    }
+    if name == "utf-16" || name == "utf-16le" || name == "unicode" || name == "ucs-2" { return "UTF-16LE" }
+    if name == "utf-16be" || name == "unicodefffe" { return "UTF-16BE" }
+    if name == "x-user-defined" { return "x-user-defined" }
+    if name.is_empty() { return "" }
+    "unsupported"
+}
+
+priv fn meta_encoding(attrs: Vec<Attribute>) -> str {
+    let pragma = false
+    let label = ""
+    for entry in attrs {
+        if entry.name == "charset" { return encoding_label(entry.value) }
+        if entry.name == "http-equiv" && std.text.eq_ignore_ascii_case(entry.value, "content-type") {
+            pragma = true
+        } else if entry.name == "content" { label = extract_charset(entry.value) }
+    }
+    if pragma { return encoding_label(label) }
+    ""
+}
+
+priv fn head_scan_tag(n: str, closing: bool) -> bool {
+    n == "script" || n == "noscript" || n == "style" || n == "link" || n == "meta"
+        || n == "object" || n == "title" || n == "base"
+        || (!closing && (n == "html" || n == "head"))
+}
+
+// Preserve every byte offset while looking for ASCII markup. This pass
+// never treats a high byte as a delimiter, tag name or charset label.
+priv fn sniff_meta(input: [u8]) -> str fails { Limit } {
+    let s = std.text.with_capacity(input.len())
+    for b in input { std.text.push_byte(mut s, if b < 128 { b } else { 127 }) }
+    let in_head = true
+    let pos: u64 = 0
+    let attrs: Vec<Attribute> = []
+    while pos < s.len() {
+        let next = std.bytes.find_byte(s, pos, s.len(), '<')
+        if next + 1 >= s.len() || (!in_head && next >= 1024) { break }
+        let c = s.byte(next + 1)
+        let closing = c == '/'
+        if c == '!' || c == '?' || (closing && !alpha(peek(s, next + 2))) {
+            pos = after_markup(s, next)
+            continue
+        }
+        if !closing && !alpha(c) {
+            pos = next + 1
+            continue
+        }
+        pos = if closing { next + 2 } else { next + 1 }
+        attrs.clear()
+        let .Some(tag) = read_tag(s, mut pos, closing, mut attrs)? else { break }
+        let n = tag.name
+        if !closing && n == "meta" {
+            let label = meta_encoding(attrs)
+            if label == "UTF-16BE" || label == "UTF-16LE" { return "UTF-8" }
+            if label == "x-user-defined" { return "windows-1252" }
+            if !label.is_empty() { return label }
+        }
+        if !head_scan_tag(n, closing) { in_head = false }
+        if !closing && (is_raw(n) || n == "noscript") { pos = raw_end(s, pos, n) }
+    }
+    ""
+}

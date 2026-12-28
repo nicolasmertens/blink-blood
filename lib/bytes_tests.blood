@@ -1,0 +1,18 @@
+namespace blink
+
+test "meta encoding uses the pragma or explicit charset and skips raw contents" {
+    let input = "<!-- <meta charset=ascii> --><script type=application/json><meta charset=ascii></script><meta content='text/html;charset=ascii'><meta charset=utf8><p>l'été"
+    let decoded = decode_html(std.bytes.of_str(input), "")?
+    assert decoded.encoding == "UTF-8" && decoded.source == "meta" && decoded.text == input
+    assert meta_encoding([Attribute { name: "content", value: "text/html;charset=ascii" }]) == ""
+}
+
+test "byte order wins and supplementary planes survive" {
+    let wide: Vec<u8> = [0xff,0xfe,0x3c,0x00,0x70,0x00,0x3e,0x00,0x3c,0xd8,0x31,0xdf]
+    let decoded = decode_html(wide, "windows-1252")?
+    assert decoded.encoding == "UTF-16LE" && decoded.text == "<p>🌱"
+    let other: Vec<u8> = [0x93,0x48,0xe9,0x94]
+    assert decode_html(other, "latin1")?.text == "“Hé”"
+    let result = try { decode_html(other, "UTF-8")? }
+    assert result.is_err()
+}

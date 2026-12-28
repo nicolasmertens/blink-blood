@@ -256,3 +256,20 @@ can end the process. Do not retry an unchanged oversized input.
   overlapping views can make wire size larger than input size. These checks
   do not impose a global memory or CPU ceiling. Use an isolated worker with
   external limits for experiments.
+
+## Saved files with a byte encoding
+
+`reader saved [CHARSET] < file.html` takes raw bytes and returns `encoding`,
+`source` and `page` (a basic snapshot). This is a one-shot operation. All
+other commands, including JSON lines, expect UTF-8. In Blood call
+`decode_html(bytes, transport)?`, then `parse(decoded.text)?`. Use `""` when
+there is no transport charset. The byte-order mark wins, followed by the
+supplied transport label, the first declared meta encoding and a strict
+UTF-8 fallback. `source` is `bom`, `transport`, `meta` or `fallback`.
+
+The supported decoders are UTF-8, Windows-1252, UTF-16LE and UTF-16BE.
+Common Latin-1 and ASCII labels map to Windows-1252. As in HTML, a meta
+declaration for UTF-16 maps to UTF-8 and `x-user-defined` maps to Windows-1252.
+The meta scan includes the first 1,024 bytes and can go farther inside the
+head. Unlike a full browser, the reader rejects unknown declared encodings
+and malformed UTF-8. Both input and decoded text are bounded to 8 MiB.

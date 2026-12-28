@@ -1,0 +1,15 @@
+namespace reader
+
+@derive(std.Json)
+priv struct Saved {
+    encoding: str
+    source: str
+    page: blink.Snapshot
+}
+
+priv fn saved(bytes: [u8], transport: str) -> str fails { blink.Limit } {
+    let source = blink.decode_html(bytes, transport)?
+    let doc = blink.parse(source.text)?
+    let page = blink.snapshot(doc)?
+    std.json.encode(Saved { encoding: move source.encoding, source: move source.source, page: move page })
+}

@@ -232,3 +232,13 @@ The selector grammar and general mask evaluation remain independent code.
 attribute masks, raw-text contexts and end-tag rules. Serialization iterates
 the compact document, with its documented omissions. Browser tests compare
 inner and outer HTML for every retained element of the serialization sample.
+
+## Saved HTML files
+
+`html/parser/html_meta_charset_parser.cc/h` contributes the head-state
+prescan, unconditional first 1,024 bytes and raw-text exclusions. The charset
+extraction and pragma rules come from `html/parser/html_parser_idioms.cc`.
+The static scanner keeps one ASCII placeholder per high byte. BOM handling,
+the small label list and decoders are independent code following the
+[Encoding Standard](https://encoding.spec.whatwg.org/). There is no heuristic
+encoding detector. Unsupported declared encodings fail explicitly.
